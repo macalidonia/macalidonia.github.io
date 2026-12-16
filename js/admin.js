@@ -174,7 +174,7 @@
 
   /* ---------- GitHub Contents API ---------- */
   function ghRequest(method, apiPath, body) {
-    var url = 'https://api.github.com/repos/' + admin.cfg.owner + '/' + admin.cfg.repo + '/' + apiPath;
+    var url = 'https://api.github.com/repos/' + admin.cfg.owner + '/' + admin.cfg.repo + (apiPath ? '/' + apiPath : '');
     var headers = {
       'Authorization': 'Bearer ' + admin.cfg.token,
       'Accept': 'application/vnd.github+json',
