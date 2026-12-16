@@ -1,0 +1,19 @@
+{
+  "brandNameKo": "마칼리도니아",
+  "brandNameEn": "MACALIDONIA",
+  "tagline": "건강한 혈통, 투명한 기록",
+  "bank": {
+    "bankName": "카카오뱅크",
+    "accountNumber": "3333370192377",
+    "accountHolder": "김승한(슬로우리프)"
+  },
+  "orderNotice": "주문자명과 입금자명을 꼭 동일하게 입력해 주세요.",
+  "openChatUrl": "https://open.kakao.com/o/pZ5LiPVi",
+  "orderWebhookUrl": "https://script.google.com/macros/s/REPLACE_WITH_YOUR_DEPLOYMENT_ID/exec",
+  "deliveryMethods": [
+    "직접 수령",
+    "택배 발송"
+  ],
+  "pickupNote": "직접 수령 장소·시간은 입금 확인 후 오픈채팅으로 안내드립니다.",
+  "updatedAt": "2026-12-16T06:50:00.000Z"
+}
