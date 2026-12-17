@@ -210,7 +210,8 @@ macalidonia-site/
 | --- | --- |
 | `bank.bankName` / `accountNumber` / `accountHolder` | 입금 계좌 (`카카오뱅크` / `3333370192377` / `김승한(슬로우리프)`) |
 | `orderNotice` | 주문서에 크게 표시되는 안내 (`주문자명과 입금자명을 꼭 동일하게 입력해 주세요.`) |
-| `openChatUrl` | 카카오톡 오픈채팅 주소 (`https://open.kakao.com/o/pZ5LiPVi`) |
+| `openChatUrl` | 카카오톡 오픈채팅방 주소 — 분양·용품·케어 문의 (`https://open.kakao.com/o/pZ5LiPVi`) |
+| `directChatUrl` | 대표 오픈톡 주소 — 그 외 문의·주문 관련 문의 (`https://open.kakao.com/me/makalidonia`) |
 | `orderWebhookUrl` | Apps Script 웹 앱 URL. 플레이스홀더(`REPLACE_WITH...`)나 빈 값이면 수동 복사 모드 |
 | `deliveryMethods` | 수령 방법 선택지 (기본: 직접 수령, 택배 발송) |
 | `pickupNote` | 직접 수령 안내 문구 |
