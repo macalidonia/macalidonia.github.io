@@ -26,7 +26,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Gowun+Batang:wght@400;700&family=Marcellus&display=swap" />
   <link rel="stylesheet" crossorigin href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css" />
-  <link rel="stylesheet" href="css/styles.css?v=8" />
+  <link rel="stylesheet" href="css/styles.css?v=9" />
 </head>
 <body>
   <a class="skip-link" href="#main">본문 바로가기</a>
@@ -90,11 +90,14 @@
               <h2 class="section-title" id="geckosTitle">분양 <span class="section-title-en">Geckos</span></h2>
               <p class="section-desc">해칭일·체중·부모 혈통을 공개한 개체만 올립니다. 모든 사진은 보정 없이 촬영한 실사입니다.</p>
             </div>
-            <div class="filter-chips" id="geckoFilters" role="group" aria-label="분양 상태 필터">
-              <button class="chip is-active" type="button" data-status="all">전체</button>
-              <button class="chip" type="button" data-status="분양중">분양중</button>
-              <button class="chip" type="button" data-status="예약중">예약중</button>
-              <button class="chip" type="button" data-status="분양완료">분양완료</button>
+            <div class="filter-stack">
+              <div class="filter-chips" id="geckoFilters" role="group" aria-label="분양 상태 필터">
+                <button class="chip is-active" type="button" data-status="all">전체</button>
+                <button class="chip" type="button" data-status="분양중">분양중</button>
+                <button class="chip" type="button" data-status="예약중">예약중</button>
+                <button class="chip" type="button" data-status="분양완료">분양완료</button>
+              </div>
+              <div class="filter-chips filter-chips-morph" id="geckoMorphFilters" role="group" aria-label="모프 필터" hidden></div>
             </div>
           </div>
           <div class="grid" id="geckoGrid" aria-live="polite"></div>
@@ -264,7 +267,22 @@
 
   <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
 
-  <script src="js/app.js?v=4"></script>
-  <script src="js/admin.js?v=4"></script>
+  <!-- 사진 크게 보기(라이트박스) -->
+  <div class="lightbox" id="lightbox" role="dialog" aria-modal="true" aria-label="사진 크게 보기" hidden>
+    <button class="lightbox-close" type="button" data-lightbox-close aria-label="사진 크게 보기 닫기">
+      <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg>
+    </button>
+    <button class="lightbox-nav is-prev" type="button" data-lightbox-prev aria-label="이전 사진" hidden>
+      <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 5l-7 7 7 7" /></svg>
+    </button>
+    <img class="lightbox-img" id="lightboxImg" src="" alt="" />
+    <button class="lightbox-nav is-next" type="button" data-lightbox-next aria-label="다음 사진" hidden>
+      <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 5l7 7-7 7" /></svg>
+    </button>
+    <p class="lightbox-caption" id="lightboxCaption" hidden></p>
+  </div>
+
+  <script src="js/app.js?v=5"></script>
+  <script src="js/admin.js?v=5"></script>
 </body>
 </html>
