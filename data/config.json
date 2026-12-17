@@ -9,6 +9,7 @@
   },
   "orderNotice": "주문자명과 입금자명을 꼭 동일하게 입력해 주세요.",
   "openChatUrl": "https://open.kakao.com/o/pZ5LiPVi",
+  "directChatUrl": "https://open.kakao.com/me/makalidonia",
   "orderWebhookUrl": "https://script.google.com/macros/s/AKfycbxEJvoB3ua55mpotCAjP4kJLz85frx56EHg7aLvI3XVODgq331iW7DZwFLwgnh2o9ft/exec",
   "deliveryMethods": [
     "직접 수령",
