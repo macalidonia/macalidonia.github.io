@@ -662,6 +662,30 @@
       '<div class="form-field span-2"><label for="cfgMethods">수령 방법 목록 <span style="font-weight:400;color:var(--charcoal-55)">(쉼표로 구분)</span></label>' +
       '<input class="text-input" id="cfgMethods" type="text" value="' + esc((c.deliveryMethods || []).join(', ')) + '" /></div>' +
       '</div>' +
+      '<div class="admin-card">' +
+      '<h3>할인 코드 · 배송비</h3>' +
+      '<div class="admin-form-grid">' +
+      '<div class="form-field"><label for="cfgPromoCode">할인 코드</label>' +
+      '<input class="text-input" id="cfgPromoCode" type="text" value="' + esc(c.promo.code) + '" autocapitalize="characters" autocomplete="off" spellcheck="false" />' +
+      '<p class="form-hint">대소문자 구분 없이 비교합니다. (예: MACAL10)</p></div>' +
+      '<div class="form-field"><label for="cfgPromoRate">할인율 (%)</label>' +
+      '<input class="text-input" id="cfgPromoRate" type="number" min="0" max="100" step="1" value="' + esc(c.promo.rate) + '" /></div>' +
+      '<div class="form-field"><label for="cfgPromoTarget">할인 대상</label>' +
+      '<select class="select-input" id="cfgPromoTarget">' +
+      '<option value="all"' + (c.promo.target === 'all' ? ' selected' : '') + '>분양 + 용품 전체</option>' +
+      '<option value="gecko"' + (c.promo.target === 'gecko' ? ' selected' : '') + '>분양만</option>' +
+      '<option value="supply"' + (c.promo.target === 'supply' ? ' selected' : '') + '>용품만</option>' +
+      '</select></div>' +
+      '<div class="form-field"><label for="cfgPromoLabel">할인 안내 문구</label>' +
+      '<input class="text-input" id="cfgPromoLabel" type="text" value="' + esc(c.promo.label) + '" /></div>' +
+      '<div class="form-field span-2"><label class="check-row" style="margin-top:4px"><input type="checkbox" id="cfgPromoEnabled"' + (c.promo.enabled ? ' checked' : '') + ' /> 할인 코드 사용</label>' +
+      '<p class="form-hint">배송비에는 할인이 적용되지 않습니다.</p></div>' +
+      '<div class="form-field"><label for="cfgSupplyFee">용품 기본 배송료 (원)</label>' +
+      '<input class="text-input" id="cfgSupplyFee" type="number" min="0" step="100" value="' + esc(c.shipping.suppliesBaseFee) + '" /></div>' +
+      '<div class="form-field"><label for="cfgSupplyFree">용품 무료배송 기준 (원)</label>' +
+      '<input class="text-input" id="cfgSupplyFree" type="number" min="0" step="1000" value="' + esc(c.shipping.suppliesFreeThreshold) + '" />' +
+      '<p class="form-hint">용품 금액만 합산합니다. 분양 금액은 포함하지 않습니다.</p></div>' +
+      '</div>' +
       '<div id="configError" class="form-error" hidden></div>' +
       '<div class="admin-form-actions"><button class="btn btn-primary" type="submit" id="configSaveBtn">설정 저장</button></div>' +
       '</div>' +
@@ -1111,6 +1135,13 @@
     var pickupNote = (byId('cfgPickup').value || '').trim();
     var methodsRaw = (byId('cfgMethods').value || '').trim();
     var methods = methodsRaw.split(',').map(function (s) { return s.trim(); }).filter(Boolean);
+    var promoCode = (byId('cfgPromoCode').value || '').trim().toUpperCase();
+    var promoRate = Number(byId('cfgPromoRate').value);
+    var promoTarget = byId('cfgPromoTarget').value;
+    var promoLabel = (byId('cfgPromoLabel').value || '').trim();
+    var promoEnabled = byId('cfgPromoEnabled').checked;
+    var supplyFee = Number(byId('cfgSupplyFee').value);
+    var supplyFree = Number(byId('cfgSupplyFree').value);
 
     if (webhook && (!/^https:\/\//i.test(webhook) || /REPLACE_WITH/i.test(webhook))) {
       fail('웹훅 URL은 Apps Script 배포 후 받은 https://script.google.com/macros/s/.../exec 주소를 넣거나, 비워 두세요.');
@@ -1121,6 +1152,11 @@
     if (!bankName || !accountNumber || !accountHolder) { fail('은행·계좌번호·예금주를 모두 입력해 주세요.'); return; }
     if (!notice) { fail('입금자명 안내 문구를 입력해 주세요.'); return; }
     if (methods.length === 0) { fail('수령 방법을 하나 이상 입력해 주세요.'); return; }
+    if (!promoCode) { fail('할인 코드를 입력하거나, 사용하지 않으려면 [할인 코드 사용]을 해제해 주세요.'); return; }
+    if (!(promoRate > 0 && promoRate <= 100)) { fail('할인율을 1~100 사이 값으로 입력해 주세요.'); return; }
+    if (['all', 'gecko', 'supply'].indexOf(promoTarget) < 0) { fail('할인 대상을 선택해 주세요.'); return; }
+    if (!(supplyFee >= 0)) { fail('용품 기본 배송료를 0원 이상으로 입력해 주세요.'); return; }
+    if (!(supplyFree >= 0)) { fail('용품 무료배송 기준을 0원 이상으로 입력해 주세요.'); return; }
 
     var newConfig = window.MacApp.normalizeConfig(admin.config);
     newConfig.orderWebhookUrl = webhook;
@@ -1130,6 +1166,17 @@
     newConfig.orderNotice = notice;
     newConfig.pickupNote = pickupNote;
     newConfig.deliveryMethods = methods;
+    newConfig.promo = {
+      code: promoCode,
+      rate: Math.round(promoRate),
+      target: promoTarget,
+      enabled: promoEnabled,
+      label: promoLabel || '톡방 멤버 할인'
+    };
+    newConfig.shipping = {
+      suppliesBaseFee: Math.round(supplyFee),
+      suppliesFreeThreshold: Math.round(supplyFree)
+    };
 
     admin.busy = true;
     var btn = byId('configSaveBtn');
