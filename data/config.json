@@ -16,5 +16,16 @@
     "택배 발송"
   ],
   "pickupNote": "직접 수령 장소·시간은 입금 확인 후 오픈채팅으로 안내드립니다.",
-  "updatedAt": "2026-12-16T20:09:40.000Z"
+  "promo": {
+    "code": "MACAL10",
+    "rate": 10,
+    "target": "all",
+    "enabled": true,
+    "label": "톡방 멤버 할인"
+  },
+  "shipping": {
+    "suppliesBaseFee": 3000,
+    "suppliesFreeThreshold": 50000
+  },
+  "updatedAt": "2026-12-17T10:55:00.000Z"
 }
