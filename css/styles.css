@@ -913,6 +913,17 @@ ul {
   margin-top: 10px;
 }
 
+.guide-chat-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.guide-chat-links .btn {
+  margin-top: 0;
+}
+
 /* ---------------------------------------------------------
    Adopter care membership
    --------------------------------------------------------- */
@@ -1144,6 +1155,17 @@ ul {
 
 .footer-chat:hover {
   color: var(--amber);
+}
+
+.footer-chats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 18px;
+  align-self: center;
+}
+
+.footer-chats .footer-chat {
+  align-self: auto;
 }
 
 .footer-bottom {
