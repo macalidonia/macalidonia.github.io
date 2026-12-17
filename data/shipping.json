@@ -1,5 +1,5 @@
 {
-  "updatedAt": "2026-12-17T10:50:55Z",
+  "updatedAt": "2026-12-17T11:30:00Z",
   "version": 1,
   "supplies": {
     "freeThreshold": 50000,
@@ -1583,7 +1583,7 @@
       "rencomon": {
         "id": "rencomon",
         "name": "렌코몬",
-        "origin": "서울 (성산동 사육방)",
+        "origin": "마포 사육방",
         "originNote": "출발지 고정",
         "note": "도착 지역을 고르면 요금이 계산됩니다. 완도·신안 등 도서·산간지역은 10,000원이 추가됩니다.",
         "islandSurcharge": 10000,
