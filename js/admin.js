@@ -23,6 +23,8 @@
     tab: 'geckos',
     editing: null,
     formImages: [],
+    formParents: { sire: null, dam: null },
+    pendingParent: '',
     busy: false,
     message: null,
     view: 'loading',
@@ -72,6 +74,16 @@
 
   function encodePath(path) {
     return String(path).split('/').map(encodeURIComponent).join('/');
+  }
+
+  function emptyParents() {
+    return { sire: null, dam: null };
+  }
+
+  function resetFormImages() {
+    admin.formImages = [];
+    admin.formParents = emptyParents();
+    admin.pendingParent = '';
   }
 
   /* ---------- storage ---------- */
@@ -502,6 +514,66 @@
     wrap.innerHTML = imageTilesInnerHtml();
   }
 
+  /* ---------- 부모개체(부개체·모개체) 사진 ---------- */
+  function parentImageSrc(entry) {
+    if (!entry) return '';
+    return entry.type === 'existing' ? entry.path : entry.dataUrl;
+  }
+
+  function parentPhotoTileHtml(key, label) {
+    var src = parentImageSrc(admin.formParents[key]);
+    var body;
+    if (src) {
+      body = '<img src="' + esc(src) + '" alt="" />' +
+        '<div class="parent-photo-actions">' +
+        '<button type="button" class="parent-photo-btn" data-action="pick-parent-image" data-parent="' + key + '">변경</button>' +
+        '<button type="button" class="parent-photo-btn is-danger" data-action="remove-parent-image" data-parent="' + key + '">삭제</button>' +
+        '</div>';
+    } else {
+      body = '<button type="button" class="parent-photo-add" data-action="pick-parent-image" data-parent="' + key + '">+ 사진 선택<span>등록 안 함</span></button>';
+    }
+    return '<div class="parent-photo-tile' + (src ? ' has-image' : '') + '" data-parent-tile="' + key + '">' +
+      '<span class="parent-photo-label">' + label + '</span>' +
+      body +
+      '</div>';
+  }
+
+  function parentTilesInnerHtml() {
+    return parentPhotoTileHtml('sire', '부개체') + parentPhotoTileHtml('dam', '모개체');
+  }
+
+  function renderParentTiles() {
+    var wrap = byId('adminParentTiles');
+    if (!wrap) return;
+    wrap.innerHTML = parentTilesInnerHtml();
+  }
+
+  async function handleParentFile(file) {
+    var key = admin.pendingParent;
+    admin.pendingParent = '';
+    if (!key || (key !== 'sire' && key !== 'dam') || !file) return;
+    try {
+      var result = await compressImage(file, 1200, 0.82);
+      admin.formParents[key] = { type: 'new', dataUrl: result.dataUrl, name: file.name };
+      renderParentTiles();
+    } catch (err) {
+      toast(err && err.message ? err.message : '이미지를 처리하지 못했습니다.');
+    }
+  }
+
+  async function uploadParentImage(key, id, name) {
+    var cur = admin.formParents[key];
+    if (!cur) return '';
+    if (cur.type === 'existing') return cur.path;
+    var comma = cur.dataUrl.indexOf(',');
+    var base64 = cur.dataUrl.slice(comma + 1);
+    var filename = 'images/' + id + '-' + key + '-' + Date.now() + '.jpg';
+    await ghPutFile(filename, base64, 'Upload ' + key + ' image: ' + name, null);
+    admin.formParents[key] = { type: 'existing', path: filename };
+    renderParentTiles();
+    return filename;
+  }
+
   function itemFormHtml(kind) {
     var editing = admin.editing;
     var isNew = !editing.id;
@@ -510,7 +582,7 @@
       item = findItem(kind, editing.id);
       if (!item) {
         admin.editing = null;
-        admin.formImages = [];
+        resetFormImages();
         return '';
       }
     }
@@ -542,9 +614,9 @@
         '<input class="text-input" id="fHatch" type="date" value="' + esc(v.hatchDate) + '" /></div>' +
         '<div class="form-field"><label for="fWeight">체중 (g)</label>' +
         '<input class="text-input" id="fWeight" type="number" inputmode="decimal" min="0" step="0.1" value="' + esc(v.weight) + '" placeholder="예: 16.6" /></div>' +
-        '<div class="form-field"><label for="fFather">부 (아비)</label>' +
+        '<div class="form-field"><label for="fFather">부개체</label>' +
         '<input class="text-input" id="fFather" type="text" value="' + esc(v.father) + '" placeholder="예: 듀크" /></div>' +
-        '<div class="form-field"><label for="fMother">모 (어미)</label>' +
+        '<div class="form-field"><label for="fMother">모개체</label>' +
         '<input class="text-input" id="fMother" type="text" value="' + esc(v.mother) + '" placeholder="예: 메리" /></div>' +
         '<div class="form-field"><label for="fStatus">분양 상태</label>' +
         '<select class="select-input" id="fStatus">' + statusOptions('gecko', v.status) + '</select></div>';
@@ -557,6 +629,13 @@
       '<div id="adminImageTiles" class="admin-image-tiles">' + imageTilesInnerHtml() + '</div>' +
       '<input type="file" id="adminFileInput" accept="image/*" multiple hidden />' +
       '<p class="form-hint">사진은 선택하면 자동으로 최대 1200px · JPEG로 압축되어 저장됩니다.</p></div>' +
+
+      (kind === 'gecko'
+        ? '<div class="form-field span-2"><label>부모개체 사진 <span style="font-weight:400;color:var(--charcoal-55)">(선택 · 부개체·모개체 각 1장)</span></label>' +
+          '<div id="adminParentTiles" class="parent-photo-tiles">' + parentTilesInnerHtml() + '</div>' +
+          '<input type="file" id="adminParentFileInput" accept="image/*" hidden />' +
+          '<p class="form-hint">등록한 부개체·모개체 사진은 고객 화면 개체 상세에서 함께 보입니다. 선택하면 최대 1200px · JPEG로 압축됩니다.</p></div>'
+        : '') +
 
       '<div class="form-field span-2"><label>옵션 설정 <span style="font-weight:400;color:var(--charcoal-55)">(선택사항)</span></label>' +
       '<div id="adminOptions">' + optionsBuilderHtml(v.options) + '</div>' +
@@ -766,7 +845,11 @@
 
   function allImagePaths() {
     var paths = [];
-    admin.catalog.geckos.forEach(function (g) { (g.images || []).forEach(function (p) { paths.push(p); }); });
+    admin.catalog.geckos.forEach(function (g) {
+      (g.images || []).forEach(function (p) { paths.push(p); });
+      if (g.sireImage) paths.push(g.sireImage);
+      if (g.damImage) paths.push(g.damImage);
+    });
     admin.catalog.supplies.forEach(function (s) { (s.images || []).forEach(function (p) { paths.push(p); }); });
     return paths;
   }
@@ -923,7 +1006,7 @@
   function startNewItem(kind) {
     admin.tab = kind === 'gecko' ? 'geckos' : 'supplies';
     admin.editing = { kind: kind, id: null, pendingId: genId(kind === 'gecko' ? 'g' : 's') };
-    admin.formImages = [];
+    resetFormImages();
     admin.message = null;
     render();
   }
@@ -934,6 +1017,11 @@
     admin.tab = kind === 'gecko' ? 'geckos' : 'supplies';
     admin.editing = { kind: kind, id: id };
     admin.formImages = (item.images || []).map(function (p) { return { type: 'existing', path: p }; });
+    admin.formParents = {
+      sire: item.sireImage ? { type: 'existing', path: item.sireImage } : null,
+      dam: item.damImage ? { type: 'existing', path: item.damImage } : null
+    };
+    admin.pendingParent = '';
     admin.message = null;
     render();
   }
@@ -1001,6 +1089,12 @@
       }
 
       // 2) build item & update catalog
+      var sireImage = '';
+      var damImage = '';
+      if (kind === 'gecko') {
+        sireImage = await uploadParentImage('sire', id, name);
+        damImage = await uploadParentImage('dam', id, name);
+      }
       var list = kind === 'gecko' ? admin.catalog.geckos : admin.catalog.supplies;
       var existing = null;
       var existingIndex = -1;
@@ -1019,6 +1113,8 @@
         weight: kind === 'gecko' ? geckoFields.weight : '',
         father: kind === 'gecko' ? geckoFields.father : '',
         mother: kind === 'gecko' ? geckoFields.mother : '',
+        sireImage: kind === 'gecko' ? sireImage : '',
+        damImage: kind === 'gecko' ? damImage : '',
         status: status,
         price: Math.round(price),
         images: imagePaths,
@@ -1036,7 +1132,7 @@
 
       admin.busy = false;
       admin.editing = null;
-      admin.formImages = [];
+      resetFormImages();
       admin.message = {
         type: 'ok',
         text: '「' + name + '」 ' + label + ' ' + (isNew ? '등록' : '수정') + ' 완료. 사이트에 반영되기까지 보통 1분 정도 걸립니다.'
@@ -1059,6 +1155,8 @@
     var label = kind === 'gecko' ? '분양 개체' : '용품';
     if (!window.confirm('「' + item.name + '」 ' + label + '를 삭제할까요?\n고객 화면에서도 사라지며 되돌릴 수 없습니다.')) return;
     var oldImages = (item.images || []).slice();
+    if (item.sireImage) oldImages.push(item.sireImage);
+    if (item.damImage) oldImages.push(item.damImage);
 
     admin.busy = true;
     admin.message = null;
@@ -1082,7 +1180,7 @@
       }
       admin.busy = false;
       admin.editing = null;
-      admin.formImages = [];
+      resetFormImages();
       admin.message = {
         type: 'ok',
         text: '「' + item.name + '」 ' + label + '를 삭제했습니다.' + (failedImgs ? ' (사용하지 않는 사진 ' + failedImgs + '장은 지우지 못했어요.)' : '')
@@ -1205,7 +1303,7 @@
       admin.connected = true;
       admin.busy = false;
       admin.view = 'dash';
-      if (admin.editing) { admin.editing = null; admin.formImages = []; }
+      if (admin.editing) { admin.editing = null; resetFormImages(); }
       if (showToast !== false) admin.message = { type: 'ok', text: 'GitHub에서 최신 데이터를 불러왔습니다.' };
       render();
     } catch (err) {
@@ -1230,7 +1328,7 @@
     admin.config = null;
     admin.shas = { catalog: null, config: null };
     admin.editing = null;
-    admin.formImages = [];
+    resetFormImages();
     admin.message = null;
     admin.view = 'setup';
     render();
@@ -1255,7 +1353,7 @@
       if (action === 'tab') {
         admin.tab = el.getAttribute('data-tab') || 'geckos';
         admin.editing = null;
-        admin.formImages = [];
+        resetFormImages();
         admin.message = null;
         render();
         return;
@@ -1278,7 +1376,7 @@
       }
       if (action === 'cancel-edit') {
         admin.editing = null;
-        admin.formImages = [];
+        resetFormImages();
         render();
         return;
       }
@@ -1341,6 +1439,23 @@
         }
         return;
       }
+      if (action === 'pick-parent-image') {
+        var pk = el.getAttribute('data-parent');
+        if (pk === 'sire' || pk === 'dam') {
+          admin.pendingParent = pk;
+          var parentInput = byId('adminParentFileInput');
+          if (parentInput) parentInput.click();
+        }
+        return;
+      }
+      if (action === 'remove-parent-image') {
+        var rk = el.getAttribute('data-parent');
+        if (rk === 'sire' || rk === 'dam') {
+          admin.formParents[rk] = null;
+          renderParentTiles();
+        }
+        return;
+      }
     });
 
     container.addEventListener('submit', function (ev) {
@@ -1369,6 +1484,12 @@
           try { target.value = ''; } catch (e) { /* ignore */ }
         });
       }
+      if (target && target.id === 'adminParentFileInput') {
+        var parentFile = target.files && target.files[0];
+        handleParentFile(parentFile).then(function () {
+          try { target.value = ''; } catch (e) { /* ignore */ }
+        });
+      }
     });
   }
 
@@ -1382,7 +1503,7 @@
     admin.message = null;
     admin.busy = false;
     admin.editing = null;
-    admin.formImages = [];
+    resetFormImages();
     admin.cfg = loadCfg();
 
     if (!admin.cfg) {
@@ -1408,7 +1529,7 @@
 
   function unmount() {
     admin.editing = null;
-    admin.formImages = [];
+    resetFormImages();
     admin.message = null;
     var container = byId('adminView');
     if (container) container.innerHTML = '';
