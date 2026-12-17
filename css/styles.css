@@ -2552,3 +2552,251 @@ ul {
     transition-duration: 0.001ms !important;
   }
 }
+
+/* =========================================================
+   할인 코드 · 배송 선택 (2026-12-17)
+   ========================================================= */
+.cart-total-row.is-sub {
+  font-size: 0.9rem;
+  font-weight: 500;
+  color: var(--charcoal-68);
+  margin-bottom: 3px;
+}
+
+.cart-total-row.is-discount span:last-child {
+  color: var(--amber);
+  font-weight: 700;
+}
+
+.cart-ship-note {
+  margin: 8px 0 0;
+  font-size: 0.76rem;
+  line-height: 1.5;
+  color: var(--charcoal-55);
+}
+
+.promo-box {
+  margin: 14px 0 4px;
+  padding: 12px 13px;
+  border-radius: var(--radius-sm);
+  border: 1px dashed var(--forest-24);
+  background: var(--forest-04);
+}
+
+.promo-label {
+  display: block;
+  margin-bottom: 7px;
+  font-size: 0.82rem;
+  font-weight: 700;
+  color: var(--forest);
+}
+
+.promo-row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.promo-row .text-input {
+  flex: 1;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+
+.promo-applied {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.promo-code {
+  display: inline-block;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: var(--forest);
+  color: var(--ivory);
+  font-size: 0.78rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+}
+
+.promo-desc {
+  font-size: 0.8rem;
+  color: var(--charcoal-68);
+}
+
+.promo-hint {
+  margin-top: 6px;
+  font-size: 0.75rem;
+  color: var(--charcoal-55);
+  min-height: 0;
+}
+
+.promo-hint.is-error {
+  color: #B4472F;
+  font-weight: 600;
+}
+
+.ship-block {
+  margin: 16px 0;
+  padding: 14px 13px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--forest-14);
+  background: #fff;
+}
+
+.ship-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 10px;
+  font-size: 0.98rem;
+  font-weight: 700;
+  color: var(--charcoal);
+}
+
+.ship-count {
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--forest-08);
+  color: var(--forest);
+  font-size: 0.72rem;
+  font-weight: 700;
+}
+
+.carrier-cards {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 7px;
+}
+
+.carrier-card {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding: 9px 11px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--forest-14);
+  background: var(--ivory);
+  cursor: pointer;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+
+.carrier-card input {
+  position: absolute;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.carrier-card .carrier-name {
+  font-size: 0.88rem;
+  font-weight: 700;
+  color: var(--charcoal);
+}
+
+.carrier-card .carrier-sub {
+  font-size: 0.72rem;
+  color: var(--charcoal-55);
+}
+
+.carrier-card.is-active {
+  border-color: var(--forest);
+  background: var(--forest-08);
+  box-shadow: inset 0 0 0 1px var(--forest);
+}
+
+.carrier-panel {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px dashed var(--forest-14);
+}
+
+.ship-origin {
+  margin: 0 0 9px;
+  padding: 7px 10px;
+  border-radius: var(--radius-sm);
+  background: var(--forest-04);
+  font-size: 0.76rem;
+  font-weight: 600;
+  color: var(--forest);
+}
+
+.supply-ship-info p {
+  margin: 0 0 4px;
+  font-size: 0.86rem;
+  color: var(--charcoal-78);
+}
+
+.supply-ship-info strong {
+  color: var(--forest);
+}
+
+.fee-summary {
+  margin: 16px 0 6px;
+  padding: 13px 14px;
+  border-radius: var(--radius-md);
+  background: var(--ivory);
+  border: 1px solid var(--forest-14);
+}
+
+.fee-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 10px;
+  padding: 3px 0;
+  font-size: 0.88rem;
+  color: var(--charcoal-78);
+}
+
+.fee-row .fee-sub {
+  display: block;
+  font-size: 0.72rem;
+  color: var(--charcoal-55);
+}
+
+.fee-row.is-discount span:last-child {
+  color: var(--amber);
+  font-weight: 700;
+}
+
+.fee-row.is-total {
+  margin-top: 8px;
+  padding-top: 10px;
+  border-top: 1px solid var(--forest-14);
+  font-size: 0.98rem;
+  font-weight: 700;
+  color: var(--charcoal);
+}
+
+.fee-row.is-total strong {
+  font-size: 1.18rem;
+  color: var(--forest);
+}
+
+.guide-ship-list {
+  margin: 8px 0 0;
+  padding-left: 18px;
+  font-size: 0.86rem;
+  line-height: 1.7;
+  color: var(--charcoal-68);
+}
+
+.guide-ship-list > li {
+  margin-bottom: 6px;
+}
+
+.guide-ship-sub {
+  margin: 4px 0 0;
+  padding-left: 16px;
+  list-style: disc;
+  font-size: 0.8rem;
+  color: var(--charcoal-55);
+}
+
+@media (min-width: 640px) {
+  .carrier-cards {
+    grid-template-columns: repeat(4, 1fr);
+  }
+}
