@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updatedAt": "2026-12-17T13:51:39.721Z",
+  "updatedAt": "2026-12-17T14:02:23.146Z",
   "geckos": [
     {
       "id": "gmxrm2d1jpdip",
@@ -11,6 +11,8 @@
       "weight": "12",
       "father": "럭키",
       "mother": "큐민",
+      "sireImage": "",
+      "damImage": "",
       "status": "분양중",
       "price": 200000,
       "images": [
@@ -32,6 +34,8 @@
       "weight": "17",
       "father": "듀크(텐저린)",
       "mother": "메리(논릴리)",
+      "sireImage": "images/gmxrkaaqy26r0-sire-1797516139002.jpg",
+      "damImage": "images/gmxrkaaqy26r0-dam-1797516141230.jpg",
       "status": "분양중",
       "price": 100000,
       "images": [
@@ -42,7 +46,7 @@
       "options": [],
       "description": "[크림이‘s 매력포인트]\n✔️밥 잘먹고 핸들링을 잘해요\n\n[크림이‘s 브리딩포인트]\n✔️풀커리지급의 높은 커버리지의 암컷으로 브리딩그룹에서 올라운더의 역할을 해줄것으로 기대됩니다!\n\n[사육 및 컨디션 메모]\n현재 판게아 인섹트·판게아 무화과 슈푸를 주식으로 급여하고 있습니다.\n\n탈피 주기가 일정하고 깔끔하게 벗습니다.\n발가락과 꼬리 상태 모두 깔끔합니다.\n\n사육방에서 온도 24~26도 습도 45~70% 환경으로 안정적으로 성장 중인 개체입니다.",
       "createdAt": "2026-12-17T13:25:37.945Z",
-      "updatedAt": "2026-12-17T13:25:37.945Z"
+      "updatedAt": "2026-12-17T14:02:23.145Z"
     }
   ],
   "supplies": []
