@@ -924,6 +924,26 @@ ul {
   margin-top: 0;
 }
 
+/* KaKaoTalk icon button (guide 1:1 inquiry) */
+.btn-kakao {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  line-height: 1.2;
+}
+
+.btn-kakao .icon-kakao {
+  display: block;
+  flex: 0 0 auto;
+  width: 15px;
+  height: 15px;
+}
+
+.btn-kakao span {
+  white-space: nowrap;
+}
+
 /* ---------------------------------------------------------
    Adopter care membership
    --------------------------------------------------------- */
