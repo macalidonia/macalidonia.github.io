@@ -23,6 +23,11 @@
  * [확인 방법]
  * 배포한 웹 앱 URL을 브라우저 주소창에 열면 {"ok":true,"service":"macalidonia-order-webhook"} 가 보이면 정상입니다.
  * 웹 앱을 다시 배포할 때는 '배포 관리 → 수정 → 버전: 새 버전'으로 해야 URL이 유지됩니다.
+ *
+ * [시트 열 구성]
+ * 접수시각 · 주문번호 · 주문자명 · 입금자명 · 연락처 · 수령방법 · 배송지 · 품목 · 옵션 · 수량 · 단가 · 금액
+ * · 할인 코드 · 할인 금액 · 용품 배송비 · 분양 배송비 · 배송 상세 · 요청사항 · 주문 합계 · 상태
+ * (예전 15열 구성의 시트는 첫 주문이 들어올 때 요청사항 앞에 5열을 자동으로 끼워 넣고 머리글을 새로 씁니다.)
  */
 
 var CONFIG = {
@@ -30,6 +35,11 @@ var CONFIG = {
   NOTIFY_EMAIL: '',        // 알림 받을 이메일 주소 (예: 'shkim9200@gmail.com'). 비워 두면 스프레드시트 소유 계정으로 발송
   SPREADSHEET_ID: ''       // 비워 두면 이 스크립트가 붙어 있는 스프레드시트를 사용
 };
+
+var HEADERS = ['접수시각', '주문번호', '주문자명', '입금자명', '연락처', '수령방법', '배송지',
+  '품목', '옵션', '수량', '단가', '금액',
+  '할인 코드', '할인 금액', '용품 배송비', '분양 배송비', '배송 상세',
+  '요청사항', '주문 합계', '상태'];
 
 function doGet() {
   return json_({ ok: true, service: 'macalidonia-order-webhook' });
@@ -54,17 +64,7 @@ function doPost(e) {
 
     var sheet = ss.getSheetByName(CONFIG.SHEET_NAME);
     if (!sheet) sheet = ss.insertSheet(CONFIG.SHEET_NAME);
-
-    var headers = ['접수시각', '주문번호', '주문자명', '입금자명', '연락처', '수령방법', '배송지',
-      '품목', '옵션', '수량', '단가', '금액', '요청사항', '주문 합계', '상태'];
-    if (sheet.getLastRow() === 0) {
-      sheet.appendRow(headers);
-      sheet.getRange(1, 1, 1, headers.length)
-        .setFontWeight('bold')
-        .setBackground('#2D5A3C')
-        .setFontColor('#F7F6F2');
-      sheet.setFrozenRows(1);
-    }
+    ensureHeader_(sheet);
 
     // 같은 주문번호가 이미 기록되어 있으면 중복 저장하지 않고 성공을 돌려줍니다.
     var lastRow = sheet.getLastRow();
@@ -80,6 +80,7 @@ function doPost(e) {
     var receivedAt = new Date();
     var c = order.customer || {};
     var items = Array.isArray(order.items) ? order.items : [];
+    var money = orderMoney_(order);
 
     items.forEach(function (item) {
       var optText = (item.options || []).map(function (o) {
@@ -99,6 +100,11 @@ function doPost(e) {
         item.qty || 1,
         Number(item.unitPrice) || 0,
         Number(item.lineTotal) || 0,
+        money.discountCode,
+        money.discountAmount,
+        money.suppliesFee,
+        money.geckoFee,
+        money.shippingDetail,
         c.memo || '',
         Number(order.total) || 0,
         '입금대기'
@@ -110,7 +116,9 @@ function doPost(e) {
     if (to) {
       var bank = order.bank || {};
       var itemLines = items.map(function (item) {
-        return '· ' + item.name + ' × ' + (item.qty || 1) + ' — ' + formatWon_(item.lineTotal);
+        var line = '· ' + item.name + ' × ' + (item.qty || 1) + ' — ' + formatWon_(item.lineTotal);
+        var opts = (item.options || []).map(function (o) { return o.group + ': ' + o.choice; }).join(' / ');
+        return opts ? line + '\n   옵션: ' + opts : line;
       }).join('\n');
       var text =
         '마칼리도니아에 새 주문이 접수되었습니다.\n\n' +
@@ -120,9 +128,17 @@ function doPost(e) {
         '연락처: ' + (c.phone || '') + '\n' +
         '수령 방법: ' + (c.deliveryMethod || '') + '\n' +
         (c.address ? '배송지: ' + c.address + '\n' : '') +
+        (money.shippingDetail ? '배송 상세: ' + money.shippingDetail + '\n' : '') +
         (c.memo ? '요청사항: ' + c.memo + '\n' : '') +
         '\n[주문 상품]\n' + itemLines + '\n\n' +
-        '합계: ' + formatWon_(order.total) + '\n' +
+        '[금액]\n' +
+        '상품 합계: ' + formatWon_(money.goodsTotal) + '\n' +
+        (money.discountAmount > 0
+          ? '할인 (' + money.discountCode + (money.discountRate ? ' ' + money.discountRate + '%' : '') + '): -' + formatWon_(money.discountAmount) + '\n'
+          : '') +
+        (money.suppliesFee !== '' ? '용품 배송비: ' + money.suppliesFeeText + '\n' : '') +
+        (money.geckoFee !== '' ? '분양 배송비: ' + (money.geckoFee ? formatWon_(money.geckoFee) : '무료') + '\n' : '') +
+        '최종 입금 금액: ' + formatWon_(order.total) + '\n' +
         '입금 계좌: ' + (bank.bankName || '') + ' ' + (bank.accountNumber || '') + ' ' + (bank.accountHolder || '') + '\n\n' +
         '시트에서 입금 확인 후 상태를 "입금완료"로 바꿔 주세요.';
       var subject = '[마칼리도니아 주문] ' + order.orderId + ' · ' + (c.name || '') + ' · ' + formatWon_(order.total);
@@ -145,6 +161,94 @@ function doPost(e) {
   } catch (err) {
     return json_({ ok: false, error: String(err && err.message ? err.message : err) });
   }
+}
+
+/**
+ * 시트 머리글을 현재 열 구성과 같게 맞춥니다.
+ * 예전 15열 구성(… 금액 · 요청사항 · 주문 합계 · 상태)이면 요청사항 앞에 5열을 끼워
+ * 이미 쌓인 주문 줄의 값이 밀리지 않게 한 뒤 머리글을 다시 씁니다.
+ */
+function ensureHeader_(sheet) {
+  var width = HEADERS.length;
+  var lastRow = sheet.getLastRow();
+  var lastCol = Math.max(sheet.getLastColumn(), width);
+  var row = lastRow >= 1
+    ? sheet.getRange(1, 1, 1, lastCol).getValues()[0].map(function (v) { return String(v == null ? '' : v).trim(); })
+    : [];
+
+  var same = row.length > 0;
+  for (var i = 0; same && i < width; i++) {
+    if (row[i] !== HEADERS[i]) same = false;
+  }
+  for (var j = width; same && j < row.length; j++) {
+    if (row[j] !== '') same = false;
+  }
+  if (same) return;
+
+  var oldLayout = row.indexOf('요청사항') !== -1 && row.indexOf('할인 코드') === -1;
+  if (oldLayout && row.indexOf('요청사항') === 12) {
+    sheet.insertColumnsBefore(13, 5);
+  }
+
+  sheet.getRange(1, 1, 1, width)
+    .setValues([HEADERS])
+    .setFontWeight('bold')
+    .setBackground('#2D5A3C')
+    .setFontColor('#F7F6F2');
+  sheet.setFrozenRows(1);
+}
+
+/**
+ * 주문에서 할인·배송비 정보를 뽑아 시트 열과 메일 본문이 함께 쓸 형태로 정리합니다.
+ * 값이 아예 없는 항목은 '' 로 두어 시트에서 빈 칸이 됩니다.
+ */
+function orderMoney_(order) {
+  var ss = order.suppliesShipping || {};
+  var gs = order.geckoShipping || {};
+  var goodsTotal = Number(order.goodsTotal);
+  if (!(goodsTotal >= 0)) goodsTotal = Number(order.total) || 0;
+
+  var discountAmount = Number(order.discountAmount) || 0;
+  var discountCode = discountAmount > 0 ? String(order.discountCode || '') : '';
+  var discountRate = Number(order.discountRate) || 0;
+
+  var hasSupplies = Number(order.supplyTotal) > 0;
+  var suppliesFee = hasSupplies ? (Number(ss.fee) || 0) : '';
+  var suppliesFeeText = hasSupplies
+    ? (Number(ss.fee) > 0 ? formatWon_(ss.fee) : (ss.free ? '무료 (5만 원 이상)' : '무료'))
+    : '';
+
+  var hasGecko = Number(order.geckoTotal) > 0;
+  var geckoFee = hasGecko ? (Number(gs.fee) || 0) : '';
+
+  return {
+    goodsTotal: goodsTotal,
+    discountCode: discountCode,
+    discountRate: discountRate,
+    discountAmount: discountAmount,
+    suppliesFee: suppliesFee,
+    suppliesFeeText: suppliesFeeText,
+    geckoFee: geckoFee,
+    shippingDetail: shippingDetailText_(order, hasGecko, hasSupplies, ss, gs)
+  };
+}
+
+function shippingDetailText_(order, hasGecko, hasSupplies, ss, gs) {
+  var parts = [];
+  if (hasGecko) {
+    if (!gs.method || gs.method === 'direct') {
+      parts.push('분양: 직접 수령');
+    } else {
+      var t = '분양: ' + (gs.name || gs.method);
+      if (gs.detail) t += ' · ' + gs.detail;
+      if (gs.rencomonHub) t += ' · 도착 허브 ' + gs.rencomonHub;
+      parts.push(t);
+    }
+  }
+  if (hasSupplies) {
+    parts.push('용품: 택배 ' + (Number(ss.fee) > 0 ? formatWon_(ss.fee) : '무료배송'));
+  }
+  return parts.join(' / ');
 }
 
 function json_(obj) {
