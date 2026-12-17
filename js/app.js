@@ -20,6 +20,7 @@
     },
     orderNotice: '주문자명과 입금자명을 꼭 동일하게 입력해 주세요.',
     openChatUrl: 'https://open.kakao.com/o/pZ5LiPVi',
+    directChatUrl: 'https://open.kakao.com/me/makalidonia',
     orderWebhookUrl: '',
     deliveryMethods: ['직접 수령', '택배 발송'],
     pickupNote: '직접 수령 장소·시간은 입금 확인 후 오픈채팅으로 안내드립니다.'
@@ -180,6 +181,7 @@
     cfg.deliveryMethods = cfg.deliveryMethods.map(function (d) { return String(d || '').trim(); }).filter(Boolean);
     if (cfg.deliveryMethods.length === 0) cfg.deliveryMethods = DEFAULT_CONFIG.deliveryMethods.slice();
     if (!/^https?:\/\//i.test(String(cfg.openChatUrl || ''))) cfg.openChatUrl = DEFAULT_CONFIG.openChatUrl;
+    if (!/^https?:\/\//i.test(String(cfg.directChatUrl || ''))) cfg.directChatUrl = DEFAULT_CONFIG.directChatUrl;
     if (!String(cfg.orderNotice || '').trim()) cfg.orderNotice = DEFAULT_CONFIG.orderNotice;
     return cfg;
   }
@@ -423,6 +425,10 @@
     ['guideOpenChat', 'footerOpenChat'].forEach(function (id) {
       var el = byId(id);
       if (el) el.href = cfg.openChatUrl;
+    });
+    ['guideDirectChat', 'footerDirectChat'].forEach(function (id) {
+      var el = byId(id);
+      if (el) el.href = cfg.directChatUrl;
     });
   }
 
@@ -1111,7 +1117,7 @@
         '<pre class="summary-pre">' + escapeHtml(text) + '</pre>' +
         '<div class="modal-actions">' +
         '<button class="btn btn-primary btn-block" type="button" data-copy-summary>주문 내역 복사</button>' +
-        '<a class="btn btn-outline btn-block" href="' + escapeHtml(cfg.openChatUrl) + '" target="_blank" rel="noopener">카카오톡 오픈채팅으로 문의</a>' +
+        '<a class="btn btn-outline btn-block" href="' + escapeHtml(cfg.directChatUrl) + '" target="_blank" rel="noopener">카카오톡 오픈톡으로 주문 문의</a>' +
         '<button class="btn-link" type="button" data-close-modal>쇼핑 계속하기</button>' +
         '</div></div>';
       state.cart = [];
@@ -1119,8 +1125,8 @@
       updateCartBadge();
     } else {
       var subtitle = error === 'no-webhook'
-        ? '아래 주문 내역을 복사해서 카카오톡 오픈채팅으로 보내 주세요. 입금 확인 후 안내드립니다.'
-        : '자동 접수 연결에 실패했어요. 아래 주문 내역을 복사해서 카카오톡 오픈채팅으로 보내 주세요.';
+        ? '아래 주문 내역을 복사해서 카카오톡 오픈톡으로 보내 주세요. 입금 확인 후 안내드립니다.'
+        : '자동 접수 연결에 실패했어요. 아래 주문 내역을 복사해서 카카오톡 오픈톡으로 보내 주세요.';
       html = '<div class="result-view">' +
         '<div class="result-icon is-warn"><svg viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 7v6"/><circle cx="12" cy="17" r="0.6" fill="currentColor"/><path d="M10.3 3.9L2.6 17.2A2 2 0 0 0 4.3 20.2h15.4a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0Z"/></svg></div>' +
         '<h2 class="result-title" id="modalTitle">주문 내역을 준비했어요</h2>' +
@@ -1135,7 +1141,7 @@
         '<pre class="summary-pre">' + escapeHtml(text) + '</pre>' +
         '<div class="modal-actions">' +
         '<button class="btn btn-primary btn-block" type="button" data-copy-summary>주문 내역 복사</button>' +
-        '<a class="btn btn-outline btn-block" href="' + escapeHtml(cfg.openChatUrl) + '" target="_blank" rel="noopener">카카오톡 오픈채팅으로 보내기</a>' +
+        '<a class="btn btn-outline btn-block" href="' + escapeHtml(cfg.directChatUrl) + '" target="_blank" rel="noopener">카카오톡 오픈톡으로 주문 내역 보내기</a>' +
         '<button class="btn-link" type="button" data-close-modal>닫기</button>' +
         '</div></div>';
     }
