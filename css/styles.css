@@ -918,6 +918,7 @@ ul {
    --------------------------------------------------------- */
 .care-section {
   padding: 4px 0 52px;
+  scroll-margin-top: calc(var(--header-h) + 12px);
 }
 
 .care-panel {
