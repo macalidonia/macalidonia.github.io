@@ -8,6 +8,7 @@
   'use strict';
 
   var CART_KEY = 'macalidonia_cart_v1';
+  var PROMO_KEY = 'macalidonia_promo_v1';
 
   var DEFAULT_CONFIG = {
     brandNameKo: '마칼리도니아',
@@ -23,7 +24,18 @@
     directChatUrl: 'https://open.kakao.com/me/makalidonia',
     orderWebhookUrl: '',
     deliveryMethods: ['직접 수령', '택배 발송'],
-    pickupNote: '직접 수령 장소·시간은 입금 확인 후 오픈채팅으로 안내드립니다.'
+    pickupNote: '직접 수령 장소·시간은 입금 확인 후 오픈채팅으로 안내드립니다.',
+    promo: {
+      code: 'MACAL10',
+      rate: 10,
+      target: 'all',
+      enabled: true,
+      label: '톡방 멤버 할인'
+    },
+    shipping: {
+      suppliesBaseFee: 3000,
+      suppliesFreeThreshold: 50000
+    }
   };
 
   var state = {
@@ -35,7 +47,19 @@
     loadError: null,
     modal: null,
     lastOrderText: '',
-    wasAdmin: false
+    wasAdmin: false,
+    shipping: null,
+    shippingError: null,
+    promo: { code: '', valid: false },
+    checkout: {
+      carrier: 'direct',
+      dodosiDest: '',
+      reppangDest: '',
+      rencomonMethod: 'home-hub',
+      rencomonRegion: '',
+      rencomonIsland: false,
+      rencomonHub: ''
+    }
   };
 
   /* ---------- small helpers ---------- */
@@ -183,7 +207,35 @@
     if (!/^https?:\/\//i.test(String(cfg.openChatUrl || ''))) cfg.openChatUrl = DEFAULT_CONFIG.openChatUrl;
     if (!/^https?:\/\//i.test(String(cfg.directChatUrl || ''))) cfg.directChatUrl = DEFAULT_CONFIG.directChatUrl;
     if (!String(cfg.orderNotice || '').trim()) cfg.orderNotice = DEFAULT_CONFIG.orderNotice;
+    cfg.promo = normalizePromo(src.promo);
+    cfg.shipping = normalizeShippingConfig(src.shipping);
     return cfg;
+  }
+
+  function normalizePromo(raw) {
+    var p = raw && typeof raw === 'object' ? raw : {};
+    var target = String(p.target || DEFAULT_CONFIG.promo.target);
+    if (['all', 'gecko', 'supply'].indexOf(target) < 0) target = 'all';
+    var rate = toNumber(p.rate);
+    if (!(rate > 0)) rate = DEFAULT_CONFIG.promo.rate;
+    if (rate > 100) rate = 100;
+    return {
+      code: String(p.code || DEFAULT_CONFIG.promo.code).trim().toUpperCase(),
+      rate: rate,
+      target: target,
+      enabled: p.enabled !== false,
+      label: String(p.label || DEFAULT_CONFIG.promo.label).trim() || DEFAULT_CONFIG.promo.label
+    };
+  }
+
+  function normalizeShippingConfig(raw) {
+    var s = raw && typeof raw === 'object' ? raw : {};
+    var base = toNumber(s.suppliesBaseFee);
+    var free = toNumber(s.suppliesFreeThreshold);
+    return {
+      suppliesBaseFee: base >= 0 && s.suppliesBaseFee != null ? base : DEFAULT_CONFIG.shipping.suppliesBaseFee,
+      suppliesFreeThreshold: free >= 0 && s.suppliesFreeThreshold != null ? free : DEFAULT_CONFIG.shipping.suppliesFreeThreshold
+    };
   }
 
   function fetchJson(path) {
@@ -409,6 +461,274 @@
     updateCartBadge();
   }
 
+  /* ---------- promo code ---------- */
+  function loadPromo() {
+    try {
+      var raw = localStorage.getItem(PROMO_KEY);
+      var parsed = raw ? JSON.parse(raw) : null;
+      state.promo = { code: parsed && parsed.code ? String(parsed.code) : '', valid: false };
+    } catch (e) {
+      state.promo = { code: '', valid: false };
+    }
+    state.promo.valid = isPromoValid(state.promo.code);
+    if (!state.promo.valid) state.promo.code = '';
+  }
+
+  function savePromo() {
+    try {
+      if (state.promo.valid && state.promo.code) {
+        localStorage.setItem(PROMO_KEY, JSON.stringify({ code: state.promo.code }));
+      } else {
+        localStorage.removeItem(PROMO_KEY);
+      }
+    } catch (e) {
+      /* ignore */
+    }
+  }
+
+  function isPromoValid(code) {
+    var promo = state.config && state.config.promo ? state.config.promo : DEFAULT_CONFIG.promo;
+    var given = String(code || '').trim().toUpperCase();
+    if (!given || !promo.enabled || !promo.code) return false;
+    return given === String(promo.code).toUpperCase();
+  }
+
+  function applyPromoCode(code) {
+    var given = String(code || '').trim();
+    if (!given) {
+      state.promo = { code: '', valid: false };
+      savePromo();
+      return false;
+    }
+    if (!isPromoValid(given)) {
+      state.promo = { code: '', valid: false };
+      savePromo();
+      return false;
+    }
+    state.promo = { code: given.toUpperCase(), valid: true };
+    savePromo();
+    return true;
+  }
+
+  function clearPromoCode() {
+    state.promo = { code: '', valid: false };
+    savePromo();
+  }
+
+  /* ---------- shipping & totals ---------- */
+  function normalizeShippingData(raw) {
+    var src = raw && typeof raw === 'object' ? raw : null;
+    if (!src || !src.gecko || !src.gecko.carriers) throw new Error('shipping data not found');
+    var carriers = src.gecko.carriers;
+    if (!carriers.dodosi || !Array.isArray(carriers.dodosi.destinations)) throw new Error('dodosi data missing');
+    if (!carriers.reppang || !Array.isArray(carriers.reppang.destinations)) throw new Error('reppang data missing');
+    if (!carriers.rencomon || !Array.isArray(carriers.rencomon.regions)) throw new Error('rencomon data missing');
+    return src;
+  }
+
+  function suppliesShippingConfig() {
+    var cfg = state.config && state.config.shipping ? state.config.shipping : DEFAULT_CONFIG.shipping;
+    var fallback = state.shipping && state.shipping.supplies ? state.shipping.supplies : null;
+    return {
+      baseFee: toNumber(cfg.suppliesBaseFee != null ? cfg.suppliesBaseFee : (fallback ? fallback.baseFee : DEFAULT_CONFIG.shipping.suppliesBaseFee)),
+      freeThreshold: toNumber(cfg.suppliesFreeThreshold != null ? cfg.suppliesFreeThreshold : (fallback ? fallback.freeThreshold : DEFAULT_CONFIG.shipping.suppliesFreeThreshold))
+    };
+  }
+
+  function goodsTotals(lines) {
+    var geckoTotal = 0;
+    var supplyTotal = 0;
+    var geckoCount = 0;
+    lines.forEach(function (l) {
+      if (!l.available) return;
+      if (l.kind === 'gecko') {
+        geckoTotal += l.lineTotal;
+        geckoCount += 1;
+      } else {
+        supplyTotal += l.lineTotal;
+      }
+    });
+    return {
+      geckoTotal: geckoTotal,
+      supplyTotal: supplyTotal,
+      goodsTotal: geckoTotal + supplyTotal,
+      geckoCount: geckoCount,
+      hasGecko: geckoCount > 0,
+      hasSupply: supplyTotal > 0
+    };
+  }
+
+  function discountInfo(lines) {
+    var promo = state.config && state.config.promo ? state.config.promo : DEFAULT_CONFIG.promo;
+    var totals = goodsTotals(lines);
+    var none = { applied: false, code: '', rate: promo.rate, amount: 0, targetLabel: '' };
+    if (!state.promo.valid || !promo.enabled) return none;
+    var base = 0;
+    var targetLabel = '분역·용품 전체';
+    if (promo.target === 'gecko') {
+      base = totals.geckoTotal;
+      targetLabel = '분역 개체';
+    } else if (promo.target === 'supply') {
+      base = totals.supplyTotal;
+      targetLabel = '용품';
+    } else {
+      base = totals.goodsTotal;
+    }
+    var amount = Math.floor((base * toNumber(promo.rate)) / 100);
+    return {
+      applied: amount > 0,
+      code: promo.code,
+      rate: promo.rate,
+      amount: amount,
+      base: base,
+      targetLabel: targetLabel
+    };
+  }
+
+  function suppliesShipping(lines) {
+    var totals = goodsTotals(lines);
+    var conf = suppliesShippingConfig();
+    if (!totals.hasSupply) return { fee: 0, remaining: 0, free: false, enabled: false, threshold: conf.freeThreshold, baseFee: conf.baseFee };
+    var free = totals.supplyTotal >= conf.freeThreshold;
+    return {
+      fee: free ? 0 : conf.baseFee,
+      remaining: free ? 0 : Math.max(0, conf.freeThreshold - totals.supplyTotal),
+      free: free,
+      enabled: true,
+      threshold: conf.freeThreshold,
+      baseFee: conf.baseFee
+    };
+  }
+
+  function findDodosiDest(name) {
+    var list = state.shipping && state.shipping.gecko.carriers.dodosi.destinations ? state.shipping.gecko.carriers.dodosi.destinations : [];
+    for (var i = 0; i < list.length; i++) {
+      if (list[i].name === name) return list[i];
+    }
+    return null;
+  }
+
+  function findReppangDest(name) {
+    var list = state.shipping && state.shipping.gecko.carriers.reppang.destinations ? state.shipping.gecko.carriers.reppang.destinations : [];
+    for (var i = 0; i < list.length; i++) {
+      if (list[i].name === name) return list[i];
+    }
+    return null;
+  }
+
+  function reppangTierAdd(count) {
+    var tiers = state.shipping && state.shipping.gecko.carriers.reppang.tiers ? state.shipping.gecko.carriers.reppang.tiers : [];
+    for (var i = 0; i < tiers.length; i++) {
+      var t = tiers[i];
+      if (count >= toNumber(t.min) && count <= toNumber(t.max)) return toNumber(t.add);
+    }
+    return 0;
+  }
+
+  function rencomonRegionInfo(name) {
+    var regions = state.shipping && state.shipping.gecko.carriers.rencomon.regions ? state.shipping.gecko.carriers.rencomon.regions : [];
+    for (var i = 0; i < regions.length; i++) {
+      if (regions[i].name === name) return regions[i];
+    }
+    return null;
+  }
+
+  function geckoShippingInfo(lines, checkout) {
+    var totals = goodsTotals(lines);
+    var empty = { fee: 0, carrier: 'direct', carrierName: '직접 수령', detail: '직접 수령', ready: true, requiresAddress: false, requiresHub: false };
+    if (!totals.hasGecko) return empty;
+    var sel = checkout || state.checkout;
+    var count = totals.geckoCount;
+    if (sel.carrier === 'dodosi') {
+      var dest = findDodosiDest(sel.dodosiDest);
+      if (!dest) return { fee: 0, carrier: 'dodosi', carrierName: '도도시', detail: '도착 정거샵을 선택해 주세요', ready: false, requiresAddress: false };
+      var extra = Math.max(0, count - 1) * toNumber(state.shipping.gecko.carriers.dodosi.surchargePerExtra);
+      return {
+        fee: toNumber(dest.fee) + extra,
+        carrier: 'dodosi',
+        carrierName: '도도시',
+        destName: dest.name,
+        baseFee: toNumber(dest.fee),
+        surcharge: extra,
+        detail: dest.name + (extra > 0 ? ' · ' + count + '마리 할증 ' + formatPrice(extra) : ''),
+        ready: true,
+        requiresAddress: false,
+        requiresHub: false,
+        destination: dest
+      };
+    }
+    if (sel.carrier === 'reppang') {
+      var rdest = findReppangDest(sel.reppangDest);
+      if (!rdest) return { fee: 0, carrier: 'reppang', carrierName: '렙팡', detail: '도착 지점을 선택해 주세요', ready: false, requiresAddress: false };
+      var radd = reppangTierAdd(count);
+      return {
+        fee: toNumber(rdest.fee) + radd,
+        carrier: 'reppang',
+        carrierName: '렙팡',
+        destName: rdest.name,
+        baseFee: toNumber(rdest.fee),
+        surcharge: radd,
+        detail: rdest.name + ' · 도착 ' + (rdest.day || '-') + (radd > 0 ? ' · ' + count + '마리 할증 ' + formatPrice(radd) : ''),
+        ready: true,
+        requiresAddress: false,
+        requiresHub: false,
+        destination: rdest
+      };
+    }
+    if (sel.carrier === 'rencomon') {
+      var region = rencomonRegionInfo(sel.rencomonRegion);
+      var method = sel.rencomonMethod === 'home-home' ? 'home-home' : 'home-hub';
+      var methodLabel = method === 'home-home' ? '집 to 집' : '집 to 허브';
+      if (!region) return { fee: 0, carrier: 'rencomon', carrierName: '렌코몬', detail: '도착 지역을 선택해 주세요', ready: false, requiresAddress: method === 'home-home', requiresHub: method === 'home-hub' };
+      var island = sel.rencomonIsland ? toNumber(state.shipping.gecko.carriers.rencomon.islandSurcharge) : 0;
+      var base = toNumber(method === 'home-home' ? region.homeHome : region.homeHub);
+      var parts = [methodLabel, region.name];
+      if (island > 0) parts.push('도서·산간 +' + formatPrice(island));
+      return {
+        fee: base + island,
+        carrier: 'rencomon',
+        carrierName: '렌코몬',
+        baseFee: base,
+        surcharge: island,
+        detail: parts.join(' · '),
+        method: methodLabel,
+        regionName: region.name,
+        hubName: sel.rencomonHub || '',
+        island: sel.rencomonIsland === true,
+        ready: true,
+        requiresAddress: method === 'home-home',
+        requiresHub: method === 'home-hub'
+      };
+    }
+    return empty;
+  }
+
+  function quoteTotals(lines, checkout) {
+    var totals = goodsTotals(lines);
+    var discount = discountInfo(lines, checkout);
+    var supplyShip = suppliesShipping(lines);
+    var geckoShip = geckoShippingInfo(lines, checkout);
+    var goodsAfterDiscount = Math.max(0, totals.goodsTotal - discount.amount);
+    return {
+      totals: totals,
+      discount: discount,
+      suppliesShipping: supplyShip,
+      geckoShipping: geckoShip,
+      goodsAfterDiscount: goodsAfterDiscount,
+      total: goodsAfterDiscount + supplyShip.fee + geckoShip.fee
+    };
+  }
+
+  function shippingSummaryText(quote) {
+    var parts = [];
+    if (quote.geckoShipping.carrier === 'direct') parts.push('분역: 직접 수령');
+    else parts.push('분역: ' + quote.geckoShipping.carrierName + ' (' + quote.geckoShipping.detail + ') ' + formatPrice(quote.geckoShipping.fee));
+    if (quote.suppliesShipping.enabled) {
+      parts.push('용품: 택배 ' + (quote.suppliesShipping.free ? '무료배송' : formatPrice(quote.suppliesShipping.fee)));
+    }
+    return parts.join(' / ');
+  }
+
   /* ---------- storefront rendering ---------- */
   function applyConfigToStatic() {
     var cfg = state.config;
@@ -564,12 +884,29 @@
     renderAll();
     return Promise.all([
       fetchJson('data/config.json').catch(function () { return null; }),
-      fetchJson('data/catalog.json').catch(function (err) { throw err; })
+      fetchJson('data/catalog.json').catch(function (err) { throw err; }),
+      fetchJson('data/shipping.json').catch(function () { return null; })
     ]).then(function (results) {
       state.config = normalizeConfig(results[0]);
       state.catalog = normalizeCatalog(results[1]);
+      state.shipping = null;
+      state.shippingError = null;
+      if (results[2]) {
+        try {
+          state.shipping = normalizeShippingData(results[2]);
+        } catch (err) {
+          state.shippingError = err;
+        }
+      } else {
+        state.shippingError = new Error('배송 정보를 불러오지 못했습니다.');
+      }
       state.loaded = true;
       applyConfigToStatic();
+      if (state.promo.code && !isPromoValid(state.promo.code)) {
+        state.promo = { code: '', valid: false };
+        savePromo();
+      }
+      state.promo.valid = isPromoValid(state.promo.code);
       renderAll();
     }).catch(function (err) {
       state.config = normalizeConfig(null);
@@ -796,7 +1133,33 @@
         '</div>';
     });
     html += '</div>';
-    html += '<div class="cart-summary"><div class="cart-total-row"><span>합계</span><strong>' + escapeHtml(formatPrice(total)) + '</strong></div></div>';
+    var totals = goodsTotals(lines);
+    var discount = discountInfo(lines);
+    var summaryRows = '';
+    if (totals.hasGecko) summaryRows += '<div class="cart-total-row is-sub"><span>분양 합계</span><span>' + escapeHtml(formatPrice(totals.geckoTotal)) + '</span></div>';
+    if (totals.hasSupply) summaryRows += '<div class="cart-total-row is-sub"><span>용품 합계</span><span>' + escapeHtml(formatPrice(totals.supplyTotal)) + '</span></div>';
+    if (discount.applied) {
+      summaryRows += '<div class="cart-total-row is-sub is-discount"><span>' + escapeHtml(discount.code + ' ' + discount.rate + '% 할인') + '</span><span>-' + escapeHtml(formatPrice(discount.amount)) + '</span></div>';
+    }
+    summaryRows += '<div class="cart-total-row"><span>상품 합계</span><strong>' + escapeHtml(formatPrice(totals.goodsTotal - discount.amount)) + '</strong></div>';
+
+    var promoHtml = '<div class="promo-box">' +
+      '<label class="promo-label" for="promoCode">' + escapeHtml(state.config.promo.label) + ' 코드</label>';
+    if (state.promo.valid) {
+      promoHtml += '<div class="promo-applied"><span class="promo-code">' + escapeHtml(state.promo.code) + '</span>' +
+        '<span class="promo-desc">' + escapeHtml(discount.rate + '% 할인 적용 중') + '</span>' +
+        '<button class="btn-tiny" type="button" data-promo-clear>해제</button></div>';
+    } else {
+      promoHtml += '<div class="promo-row">' +
+        '<input class="text-input" id="promoCode" type="text" placeholder="할인 코드 입력" autocapitalize="characters" autocomplete="off" spellcheck="false" value="" />' +
+        '<button class="btn btn-small btn-outline" type="button" data-promo-apply>적용</button></div>';
+    }
+    promoHtml += '<div class="promo-hint" id="promoHint"></div></div>';
+
+    html += promoHtml;
+    html += '<div class="cart-summary">' + summaryRows +
+      '<p class="cart-ship-note">배송비는 주문서에서 수령 방법을 고르면 함께 계산됩니다.</p></div>';
+
     html += '<div class="notice-banner"><span class="notice-mark" aria-hidden="true">!</span><span>' + escapeHtml(state.config.orderNotice) + '</span></div>';
     html += '<div class="modal-actions">' +
       (hasUnavailable
@@ -811,6 +1174,29 @@
     body.onclick = function (ev) {
       var t = ev.target.closest ? ev.target.closest('button') : null;
       if (!t) return;
+      if (t.hasAttribute('data-promo-apply')) {
+        var input = byId('promoCode');
+        var hint = byId('promoHint');
+        var value = input ? input.value : '';
+        if (!String(value || '').trim()) {
+          if (hint) { hint.textContent = '할인 코드를 입력해 주세요.'; hint.className = 'promo-hint is-error'; }
+          if (input) input.focus();
+          return;
+        }
+        if (applyPromoCode(value)) {
+          toast('할인 코드가 적용되었습니다.');
+          openCartModal();
+        } else {
+          if (hint) { hint.textContent = '사용할 수 없는 코드입니다. 코드를 다시 확인해 주세요.'; hint.className = 'promo-hint is-error'; }
+          if (input) input.focus();
+        }
+        return;
+      }
+      if (t.hasAttribute('data-promo-clear')) {
+        clearPromoCode();
+        openCartModal();
+        return;
+      }
       if (t.hasAttribute('data-cart-inc')) {
         var i = Number(t.getAttribute('data-cart-inc'));
         if (state.cart[i]) { setCartQty(i, state.cart[i].qty + 1); openCartModal(); }
@@ -828,6 +1214,50 @@
   }
 
   /* ---------- checkout ---------- */
+  var REGION_LABELS = {
+    '서울': '서울', '경기': '경기', '인천': '인천', '강원': '강원', '충청': '대전·충청',
+    '전라': '전라', '경상': '경상', '제주': '제주', '기타': '기타'
+  };
+
+  var CARRIER_OPTIONS = [
+    { id: 'direct', name: '직접 수령', sub: '무료' },
+    { id: 'dodosi', name: '도도시', sub: '정거샵' },
+    { id: 'reppang', name: '렙팡', sub: '지점' },
+    { id: 'rencomon', name: '렌코몬', sub: '허브·집' }
+  ];
+
+  function regionGroups(list, key) {
+    var order = ['서울', '경기', '인천', '강원', '충청', '전라', '경상', '제주', '기타'];
+    var groups = {};
+    list.forEach(function (d) {
+      var g = d[key] || '기타';
+      if (!groups[g]) groups[g] = [];
+      groups[g].push(d);
+    });
+    return order.filter(function (g) { return groups[g] && groups[g].length; }).map(function (g) {
+      return { name: g, label: REGION_LABELS[g] || g, items: groups[g] };
+    });
+  }
+
+  function destinationOptionsHtml(list, selected, kind) {
+    var html = '<option value="">도착지를 선택해 주세요</option>';
+    regionGroups(list, 'region').forEach(function (g) {
+      html += '<optgroup label="' + escapeHtml(g.label) + '">';
+      g.items.forEach(function (d) {
+        var label;
+        if (kind === 'reppang') {
+          label = d.name + ' · 도착 ' + (d.day || '-') + ' · ' + formatPrice(d.fee);
+        } else {
+          var off = d.off && d.off.length ? ' · 휴무 ' + d.off.join('·') : '';
+          label = d.name + ' · ' + formatPrice(d.fee) + off;
+        }
+        html += '<option value="' + escapeHtml(d.name) + '"' + (selected === d.name ? ' selected' : '') + '>' + escapeHtml(label) + '</option>';
+      });
+      html += '</optgroup>';
+    });
+    return html;
+  }
+
   function openCheckoutModal() {
     var lines = cartLines();
     var availableLines = lines.filter(function (l) { return l.available; });
@@ -835,22 +1265,122 @@
       openCartModal();
       return;
     }
-    state.modal = { type: 'checkout' };
-    var total = availableLines.reduce(function (sum, l) { return sum + l.lineTotal; }, 0);
     var cfg = state.config;
+    var quote = quoteTotals(availableLines, state.checkout);
+    if (!quote.totals.hasGecko && state.checkout.carrier !== 'direct') {
+      state.checkout.carrier = 'direct';
+      quote = quoteTotals(availableLines, state.checkout);
+    }
+    if (!state.shipping && quote.totals.hasGecko) {
+      openModal('<h2 class="modal-title" id="modalTitle">배송 정보를 불러오지 못했어요</h2>' +
+        '<div class="result-view"><p class="result-sub">분양 배송 요금표를 불러오지 못했습니다. 잠시 후 다시 시도하시고, 계속되면 1:1 오픈톡으로 주문해 주세요.</p>' +
+        '<div class="modal-actions"><button class="btn btn-primary btn-block" type="button" data-checkout-retry>다시 불러오기</button>' +
+        '<a class="btn btn-outline btn-block" href="' + escapeHtml(cfg.directChatUrl) + '" target="_blank" rel="noopener">카카오톡 오픈톡으로 문의</a></div></div>');
+      var retryBody = byId('modalBody');
+      retryBody.onclick = function (ev) {
+        var t = ev.target.closest ? ev.target.closest('[data-checkout-retry]') : null;
+        if (!t) return;
+        loadData().then(function () {
+          if (state.shipping) openCheckoutModal();
+        });
+      };
+      return;
+    }
+    state.modal = { type: 'checkout' };
 
     var mini = '<div class="order-mini-list">';
     availableLines.forEach(function (l) {
       mini += '<div class="order-mini-row"><span>' + escapeHtml(l.name) + (l.optionsText ? ' <span style="color:var(--charcoal-55)">· ' + escapeHtml(l.optionsText) + '</span>' : '') + ' × ' + l.qty + '</span><span>' + escapeHtml(formatPrice(l.lineTotal)) + '</span></div>';
     });
-    mini += '<div class="order-mini-total"><span>합계</span><span>' + escapeHtml(formatPrice(total)) + '</span></div></div>';
+    mini += '</div>';
 
-    var methodOptions = cfg.deliveryMethods.map(function (m) {
-      return '<option value="' + escapeHtml(m) + '">' + escapeHtml(m) + '</option>';
-    }).join('');
+    /* 분양 배송 */
+    var geckoBlock = '';
+    if (quote.totals.hasGecko) {
+      var dodosi = state.shipping.gecko.carriers.dodosi;
+      var reppang = state.shipping.gecko.carriers.reppang;
+      var rencomon = state.shipping.gecko.carriers.rencomon;
+      var carrierCards = CARRIER_OPTIONS.map(function (c) {
+        var checked = state.checkout.carrier === c.id;
+        return '<label class="carrier-card' + (checked ? ' is-active' : '') + '">' +
+          '<input type="radio" name="geckoCarrier" value="' + c.id + '"' + (checked ? ' checked' : '') + '>' +
+          '<span class="carrier-name">' + escapeHtml(c.name) + '</span>' +
+          '<span class="carrier-sub">' + escapeHtml(c.sub) + '</span>' +
+          '</label>';
+      }).join('');
 
+      var dodosiOptions = destinationOptionsHtml(dodosi.destinations, state.checkout.dodosiDest, 'dodosi');
+      var reppangOptions = destinationOptionsHtml(reppang.destinations, state.checkout.reppangDest, 'reppang');
+      var rencomonRegions = rencomon.regions.map(function (r) {
+        var fee = state.checkout.rencomonMethod === 'home-home' ? r.homeHome : r.homeHub;
+        return '<option value="' + escapeHtml(r.name) + '"' + (state.checkout.rencomonRegion === r.name ? ' selected' : '') + '>' +
+          escapeHtml(r.name + ' · ' + formatPrice(fee)) + '</option>';
+      }).join('');
+
+      geckoBlock = '<div class="ship-block">' +
+        '<h3 class="ship-title">분양 배송 <span class="ship-count">' + quote.totals.geckoCount + '마리</span></h3>' +
+        '<div class="carrier-cards">' + carrierCards + '</div>' +
+        '<div class="carrier-panel" id="panelDodosi"' + (state.checkout.carrier === 'dodosi' ? '' : ' hidden') + '>' +
+        '<p class="ship-origin">출발 고정 · ' + escapeHtml(dodosi.origin) + '</p>' +
+        '<div class="form-field"><label for="coDodosiDest">도착 정거샵<span class="req">*</span></label>' +
+        '<select class="select-input" id="coDodosiDest">' + dodosiOptions + '</select>' +
+        '<p class="form-hint">' + escapeHtml(dodosi.note) + '</p></div>' +
+        '</div>' +
+        '<div class="carrier-panel" id="panelReppang"' + (state.checkout.carrier === 'reppang' ? '' : ' hidden') + '>' +
+        '<p class="ship-origin">출발 고정 · ' + escapeHtml(reppang.origin) + ' (' + escapeHtml(reppang.handoverDay) + '요일 맡김)</p>' +
+        '<div class="form-field"><label for="coReppangDest">도착 지점<span class="req">*</span></label>' +
+        '<select class="select-input" id="coReppangDest">' + reppangOptions + '</select>' +
+        '<p class="form-hint">' + escapeHtml(reppang.note) + '</p></div>' +
+        '</div>' +
+        '<div class="carrier-panel" id="panelRencomon"' + (state.checkout.carrier === 'rencomon' ? '' : ' hidden') + '>' +
+        '<p class="ship-origin">출발 고정 · ' + escapeHtml(rencomon.origin) + '</p>' +
+        '<div class="form-row-2">' +
+        '<div class="form-field"><label for="coRenMethod">배송 방식<span class="req">*</span></label>' +
+        '<select class="select-input" id="coRenMethod">' +
+        rencomon.methods.map(function (m) {
+          return '<option value="' + m.id + '"' + (state.checkout.rencomonMethod === m.id ? ' selected' : '') + '>' + escapeHtml(m.label) + '</option>';
+        }).join('') + '</select></div>' +
+        '<div class="form-field"><label for="coRenRegion">도착 지역<span class="req">*</span></label>' +
+        '<select class="select-input" id="coRenRegion"><option value="">지역 선택</option>' + rencomonRegions + '</select></div>' +
+        '</div>' +
+        '<div class="form-field" id="coRenHubField"' + (state.checkout.rencomonMethod === 'home-hub' ? '' : ' hidden') + '>' +
+        '<label for="coRenHub">도착 허브 매장명</label>' +
+        '<input class="text-input" id="coRenHub" type="text" placeholder="예: 렌코몬 하남미사점" value="' + escapeHtml(state.checkout.rencomonHub) + '" />' +
+        '<p class="form-hint">가까운 허브 매장은 렌코몬 허브매장 목록에서 확인해 주세요. (<a href="http://rmexpress.co.kr/sub/store.php" target="_blank" rel="noopener">허브 목록</a>)</p></div>' +
+        '<label class="check-row"><input type="checkbox" id="coRenIsland"' + (state.checkout.rencomonIsland ? ' checked' : '') + ' /> 도서·산간 지역입니다 (10,000원 추가)</label>' +
+        '<p class="form-hint">' + escapeHtml(rencomon.note) + '</p>' +
+        '</div>' +
+        '</div>';
+    }
+
+    /* 용품 배송 */
+    var supplyBlock = '';
+    if (quote.totals.hasSupply) {
+      var ss = quote.suppliesShipping;
+      supplyBlock = '<div class="ship-block">' +
+        '<h3 class="ship-title">용품 배송</h3>' +
+        '<div class="supply-ship-info">' +
+        '<p>택배 발송 · ' + (ss.free
+          ? '<strong>무료배송</strong> (용품 ' + escapeHtml(formatPrice(quote.totals.supplyTotal)) + ')'
+          : '<strong>' + escapeHtml(formatPrice(ss.fee)) + '</strong> (용품 ' + escapeHtml(formatPrice(quote.totals.supplyTotal)) + ')') + '</p>' +
+        '<p class="form-hint">용품 금액 ' + escapeHtml(formatPrice(ss.threshold)) + ' 이상이면 무료배송입니다. (분양 금액은 합산하지 않습니다)' +
+        (ss.free ? '' : ' 무료배송까지 ' + escapeHtml(formatPrice(ss.remaining)) + ' 남았습니다.') + '</p>' +
+        '</div></div>';
+    }
+
+    var methodOptions = '';
     var html = '<h2 class="modal-title" id="modalTitle">주문서 작성</h2>' +
       mini +
+      '<div class="promo-box">' +
+      '<label class="promo-label" for="promoCode">' + escapeHtml(cfg.promo.label) + ' 코드</label>' +
+      (state.promo.valid
+        ? '<div class="promo-applied"><span class="promo-code">' + escapeHtml(state.promo.code) + '</span>' +
+          '<span class="promo-desc">' + escapeHtml(quote.discount.rate + '% 할인 ' + (quote.discount.targetLabel ? '· ' + quote.discount.targetLabel : '')) + '</span>' +
+          '<button class="btn-tiny" type="button" data-promo-clear>해제</button></div>'
+        : '<div class="promo-row"><input class="text-input" id="promoCode" type="text" placeholder="할인 코드 입력" autocapitalize="characters" autocomplete="off" spellcheck="false" />' +
+          '<button class="btn btn-small btn-outline" type="button" data-promo-apply>적용</button></div>') +
+      '<div class="promo-hint" id="promoHint"></div></div>' +
+      geckoBlock + supplyBlock +
       '<div class="notice-banner"><span class="notice-mark" aria-hidden="true">!</span><span>' + escapeHtml(cfg.orderNotice) + '</span></div>' +
       '<div class="bank-panel">' +
       '<div class="bank-panel-info">' +
@@ -875,15 +1405,14 @@
       '</div>' +
       '<div class="form-field"><label for="coPhone">연락처<span class="req">*</span></label>' +
       '<input class="text-input" id="coPhone" name="phone" type="tel" inputmode="tel" autocomplete="tel" placeholder="010-0000-0000" required /></div>' +
-      '<div class="form-field"><label for="coMethod">수령 방법<span class="req">*</span></label>' +
-      '<select class="select-input" id="coMethod" name="deliveryMethod" required>' + methodOptions + '</select>' +
-      '<p class="form-hint" id="coMethodHint"></p></div>' +
       '<div class="form-field" id="coAddressField" hidden>' +
-      '<label for="coAddress">배송지<span class="req">*</span></label>' +
-      '<textarea class="textarea-input" id="coAddress" name="address" placeholder="받으실 주소를 도로명·상세 주소까지 입력해 주세요."></textarea></div>' +
+      '<label for="coAddress" id="coAddressLabel">배송지<span class="req">*</span></label>' +
+      '<textarea class="textarea-input" id="coAddress" name="address" placeholder="받으실 주소를 도로명·상세 주소까지 입력해 주세요."></textarea>' +
+      '<p class="form-hint" id="coAddressHint"></p></div>' +
       '<div class="form-field"><label for="coMemo">요청사항</label>' +
       '<textarea class="textarea-input" id="coMemo" name="memo" placeholder="요청하실 사항이 있으면 적어 주세요."></textarea></div>' +
       '<div id="checkoutError" class="form-error" hidden></div>' +
+      '<div class="fee-summary" id="checkoutSummary"></div>' +
       '<div class="modal-actions">' +
       '<button class="btn btn-primary btn-block" type="submit" id="checkoutSubmitBtn">' + (isWebhookConfigured(cfg.orderWebhookUrl) ? '주문하기' : '주문 내역 만들기') + '</button>' +
       '<p class="form-hint" style="text-align:center">' + (isWebhookConfigured(cfg.orderWebhookUrl)
@@ -900,11 +1429,58 @@
     var same = byId('coSame');
     var mismatch = byId('coMismatch');
     var confirmDiff = byId('coConfirmDiff');
-    var method = byId('coMethod');
     var addressField = byId('coAddressField');
     var address = byId('coAddress');
-    var methodHint = byId('coMethodHint');
+    var addressLabel = byId('coAddressLabel');
+    var addressHint = byId('coAddressHint');
     var errorBox = byId('checkoutError');
+    var summaryEl = byId('checkoutSummary');
+
+    function currentQuote() {
+      return quoteTotals(availableLines, state.checkout);
+    }
+
+    function needsAddress(q) {
+      if (q.totals.hasSupply) return true;
+      if (q.geckoShipping.carrier === 'rencomon' && q.geckoShipping.requiresAddress) return true;
+      return false;
+    }
+
+    function renderSummary() {
+      var q = currentQuote();
+      var rows = '';
+      if (q.totals.hasGecko) rows += '<div class="fee-row"><span>분양 합계</span><span>' + escapeHtml(formatPrice(q.totals.geckoTotal)) + '</span></div>';
+      if (q.totals.hasSupply) rows += '<div class="fee-row"><span>용품 합계</span><span>' + escapeHtml(formatPrice(q.totals.supplyTotal)) + '</span></div>';
+      if (q.discount.applied) rows += '<div class="fee-row is-discount"><span>' + escapeHtml(q.discount.code + ' ' + q.discount.rate + '% 할인') + '</span><span>-' + escapeHtml(formatPrice(q.discount.amount)) + '</span></div>';
+      if (q.totals.hasGecko) {
+        rows += '<div class="fee-row"><span>분양 배송비' + (q.geckoShipping.ready && q.geckoShipping.carrier !== 'direct' ? ' <span class="fee-sub">' + escapeHtml(q.geckoShipping.detail) + '</span>' : '') + '</span><span>' +
+          (q.geckoShipping.carrier === 'direct' ? '무료' : (q.geckoShipping.ready ? escapeHtml(formatPrice(q.geckoShipping.fee)) : '미선택')) + '</span></div>';
+      }
+      if (q.totals.hasSupply) {
+        rows += '<div class="fee-row"><span>용품 배송비</span><span>' + (q.suppliesShipping.free ? '무료' : escapeHtml(formatPrice(q.suppliesShipping.fee))) + '</span></div>';
+      }
+      rows += '<div class="fee-row is-total"><span>최종 입금 금액</span><strong>' + escapeHtml(formatPrice(q.total)) + '</strong></div>';
+      summaryEl.innerHTML = rows;
+
+      var need = needsAddress(q);
+      addressField.hidden = !need;
+      address.required = need;
+      if (need) {
+        if (q.geckoShipping.carrier === 'rencomon' && q.geckoShipping.requiresAddress && !q.totals.hasSupply) {
+          addressLabel.innerHTML = '수령 주소<span class="req">*</span>';
+          addressHint.textContent = '렌코몬 집 to 집 배송이에요. 수령하실 주소를 도로명·상세 주소까지 입력해 주세요.';
+        } else {
+          addressLabel.innerHTML = '배송지<span class="req">*</span>';
+          addressHint.textContent = q.totals.hasSupply ? '용품 택배 발송지입니다. 도로명·상세 주소까지 입력해 주세요.' : '';
+        }
+      }
+      var hubField = byId('coRenHubField');
+      if (hubField) hubField.hidden = state.checkout.rencomonMethod !== 'home-hub';
+      var deliverHint = byId('coShipHint');
+      if (deliverHint) {
+        deliverHint.textContent = q.totals.hasGecko ? (q.geckoShipping.ready ? '' : '분양 배송 방법을 선택해 주세요.') : '';
+      }
+    }
 
     function syncNameFields() {
       if (same.checked) {
@@ -924,16 +1500,52 @@
       if (!differs) confirmDiff.checked = false;
     }
 
-    function syncMethod() {
-      var isDelivery = method.value.indexOf('택배') >= 0 || method.value.indexOf('배송') >= 0;
-      addressField.hidden = !isDelivery;
-      address.required = isDelivery;
-      if (isDelivery) {
-        methodHint.textContent = '택배 발송을 선택하시면 배송지 주소를 입력해 주세요. 배송비는 안내 시 함께 알려드립니다.';
-      } else {
-        methodHint.textContent = cfg.pickupNote;
+    function setCarrier(id) {
+      state.checkout.carrier = id;
+      var cards = body.querySelectorAll('.carrier-card');
+      for (var i = 0; i < cards.length; i++) {
+        var input = cards[i].querySelector('input');
+        cards[i].classList.toggle('is-active', !!input && input.value === id);
       }
+      var panels = { dodosi: byId('panelDodosi'), reppang: byId('panelReppang'), rencomon: byId('panelRencomon') };
+      Object.keys(panels).forEach(function (k) {
+        if (panels[k]) panels[k].hidden = k !== id;
+      });
+      renderSummary();
     }
+
+    body.querySelectorAll('input[name="geckoCarrier"]').forEach(function (input) {
+      input.addEventListener('change', function () {
+        if (input.checked) setCarrier(input.value);
+      });
+    });
+
+    var dodosiSel = byId('coDodosiDest');
+    if (dodosiSel) dodosiSel.addEventListener('change', function () { state.checkout.dodosiDest = dodosiSel.value; renderSummary(); });
+    var reppangSel = byId('coReppangDest');
+    if (reppangSel) reppangSel.addEventListener('change', function () { state.checkout.reppangDest = reppangSel.value; renderSummary(); });
+    var renMethod = byId('coRenMethod');
+    if (renMethod) {
+      renMethod.addEventListener('change', function () {
+        state.checkout.rencomonMethod = renMethod.value;
+        var regionSel = byId('coRenRegion');
+        if (regionSel && state.checkout.rencomonRegion) {
+          var info = rencomonRegionInfo(state.checkout.rencomonRegion);
+          if (info) {
+            var fee = renMethod.value === 'home-home' ? info.homeHome : info.homeHub;
+            var opt = regionSel.querySelector('option[value="' + state.checkout.rencomonRegion + '"]');
+            if (opt) opt.textContent = info.name + ' · ' + formatPrice(fee);
+          }
+        }
+        renderSummary();
+      });
+    }
+    var renRegion = byId('coRenRegion');
+    if (renRegion) renRegion.addEventListener('change', function () { state.checkout.rencomonRegion = renRegion.value; renderSummary(); });
+    var renHub = byId('coRenHub');
+    if (renHub) renHub.addEventListener('input', function () { state.checkout.rencomonHub = renHub.value; });
+    var renIsland = byId('coRenIsland');
+    if (renIsland) renIsland.addEventListener('change', function () { state.checkout.rencomonIsland = renIsland.checked; renderSummary(); });
 
     orderer.addEventListener('input', syncNameFields);
     same.addEventListener('change', syncNameFields);
@@ -941,9 +1553,35 @@
     confirmDiff.addEventListener('change', function () {
       if (confirmDiff.checked) errorBox.hidden = true;
     });
-    method.addEventListener('change', syncMethod);
     syncNameFields();
-    syncMethod();
+    renderSummary();
+
+    body.addEventListener('click', function (ev) {
+      var t = ev.target.closest ? ev.target.closest('button') : null;
+      if (!t) return;
+      if (t.hasAttribute('data-promo-apply')) {
+        var input = byId('promoCode');
+        var hint = byId('promoHint');
+        var value = input ? input.value : '';
+        if (!String(value || '').trim()) {
+          if (hint) { hint.textContent = '할인 코드를 입력해 주세요.'; hint.className = 'promo-hint is-error'; }
+          if (input) input.focus();
+          return;
+        }
+        if (applyPromoCode(value)) {
+          toast('할인 코드가 적용되었습니다.');
+          openCheckoutModal();
+        } else {
+          if (hint) { hint.textContent = '사용할 수 없는 코드입니다. 코드를 다시 확인해 주세요.'; hint.className = 'promo-hint is-error'; }
+          if (input) input.focus();
+        }
+        return;
+      }
+      if (t.hasAttribute('data-promo-clear')) {
+        clearPromoCode();
+        openCheckoutModal();
+      }
+    });
 
     var form = byId('checkoutForm');
     form.addEventListener('submit', function (ev) {
@@ -954,8 +1592,6 @@
       var ordererVal = orderer.value.trim();
       var depositorVal = depositor.value.trim();
       var phoneVal = byId('coPhone').value.trim();
-      var methodVal = method.value;
-      var isDelivery = addressField.hidden === false;
       var addressVal = address.value.trim();
       var memoVal = byId('coMemo').value.trim();
 
@@ -966,6 +1602,8 @@
         if (typeof errorBox.scrollIntoView === 'function') errorBox.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
       }
 
+      var q = currentQuote();
+
       if (!ordererVal) { fail('주문자명을 입력해 주세요.', orderer); return; }
       if (!depositorVal) { fail('입금자명을 입력해 주세요.', depositor); return; }
       if (depositorVal !== ordererVal && !confirmDiff.checked) {
@@ -973,17 +1611,29 @@
         return;
       }
       if (!phoneVal || !/^[0-9+\-\s()]{8,20}$/.test(phoneVal)) { fail('연락처를 올바르게 입력해 주세요. (예: 010-0000-0000)', byId('coPhone')); return; }
-      if (!methodVal) { fail('수령 방법을 선택해 주세요.', method); return; }
-      if (isDelivery && !addressVal) { fail('배송지 주소를 입력해 주세요.', address); return; }
+      if (q.totals.hasGecko && !q.geckoShipping.ready) {
+        var focusSel = q.geckoShipping.carrier === 'reppang' ? byId('coReppangDest') : (q.geckoShipping.carrier === 'rencomon' ? byId('coRenRegion') : null);
+        fail(q.geckoShipping.carrier === 'dodosi' ? '도도시 도착 정거샵을 선택해 주세요.' : (q.geckoShipping.carrier === 'reppang' ? '렙팡 도착 지점을 선택해 주세요.' : '렌코몬 도착 지역을 선택해 주세요.'), focusSel);
+        return;
+      }
+      if (needsAddress(q) && !addressVal) { fail('배송지 주소를 입력해 주세요.', address); return; }
 
-      var order = buildOrder({
+      var customer = {
         name: ordererVal,
         depositor: depositorVal,
         phone: phoneVal,
-        deliveryMethod: methodVal,
-        address: isDelivery ? addressVal : '',
-        memo: memoVal
-      }, availableLines, total);
+        deliveryMethod: q.geckoShipping.carrier === 'direct' ? '직접 수령' : (q.geckoShipping.carrierName + ' (' + q.geckoShipping.detail + ')'),
+        address: needsAddress(q) ? addressVal : '',
+        memo: memoVal,
+        geckoShippingMethod: q.geckoShipping.carrier,
+        geckoDestination: q.geckoShipping.destName || '',
+        geckoShippingDetail: q.geckoShipping.detail || '',
+        rencomonMethod: q.geckoShipping.carrier === 'rencomon' ? q.geckoShipping.method : '',
+        rencomonRegion: q.geckoShipping.carrier === 'rencomon' ? q.geckoShipping.regionName : '',
+        rencomonHub: q.geckoShipping.carrier === 'rencomon' ? (state.checkout.rencomonHub || '') : ''
+      };
+
+      var order = buildOrder(customer, availableLines, q);
 
       form.dataset.busy = '1';
       var submitBtn = byId('checkoutSubmitBtn');
@@ -1002,7 +1652,7 @@
     return n < 10 ? '0' + n : String(n);
   }
 
-  function buildOrder(customer, lines, total) {
+  function buildOrder(customer, lines, quote) {
     var now = new Date();
     var datePart = String(now.getFullYear()) + pad(now.getMonth() + 1) + pad(now.getDate());
     var rand = Math.random().toString(36).slice(2, 6).toUpperCase();
@@ -1018,6 +1668,8 @@
         lineTotal: l.lineTotal
       };
     });
+    var gecko = quote.geckoShipping;
+    var supply = quote.suppliesShipping;
     return {
       type: 'order',
       source: 'macalidonia-site',
@@ -1025,7 +1677,36 @@
       submittedAt: now.toISOString(),
       customer: customer,
       items: items,
-      total: total,
+      goodsTotal: quote.totals.goodsTotal,
+      geckoTotal: quote.totals.geckoTotal,
+      supplyTotal: quote.totals.supplyTotal,
+      geckoCount: quote.totals.geckoCount,
+      discountCode: quote.discount.applied ? quote.discount.code : '',
+      discountRate: quote.discount.applied ? quote.discount.rate : 0,
+      discountAmount: quote.discount.amount,
+      suppliesShipping: {
+        fee: supply.fee,
+        free: supply.free,
+        threshold: supply.threshold,
+        baseFee: supply.baseFee,
+        supplyTotal: quote.totals.supplyTotal
+      },
+      geckoShipping: {
+        method: gecko.carrier,
+        name: gecko.carrierName,
+        fee: gecko.fee,
+        detail: gecko.detail || '',
+        destination: gecko.destName || '',
+        baseFee: gecko.baseFee || 0,
+        surcharge: gecko.surcharge || 0,
+        rencomonMethod: gecko.method || '',
+        rencomonRegion: gecko.regionName || '',
+        rencomonHub: gecko.hubName || '',
+        islandSurcharge: gecko.island ? (gecko.surcharge || 0) : 0
+      },
+      shippingSummary: shippingSummaryText(quote),
+      totalPrice: quote.total,
+      total: quote.total,
       bank: {
         bankName: state.config.bank.bankName,
         accountNumber: state.config.bank.accountNumber,
@@ -1076,6 +1757,8 @@
     lines.push('입금자명: ' + c.depositor);
     lines.push('연락처: ' + c.phone);
     lines.push('수령 방법: ' + c.deliveryMethod);
+    if (c.geckoShippingDetail) lines.push('분양 배송: ' + c.geckoShippingDetail);
+    if (c.rencomonHub) lines.push('도착 허브: ' + c.rencomonHub);
     if (c.address) lines.push('배송지: ' + c.address);
     if (c.memo) lines.push('요청사항: ' + c.memo);
     lines.push('');
@@ -1090,7 +1773,20 @@
       lines.push('   수량: ' + item.qty + (item.qty > 1 ? ' (개당 ' + formatPrice(item.unitPrice) + ')' : ''));
     });
     lines.push('');
-    lines.push('합계: ' + formatPrice(order.total));
+    lines.push('■ 요금 명세');
+    lines.push('상품 합계: ' + formatPrice(order.goodsTotal != null ? order.goodsTotal : order.total));
+    if (order.discountAmount > 0) {
+      lines.push('할인: -' + formatPrice(order.discountAmount) + ' (' + order.discountCode + ' ' + order.discountRate + '%)');
+    }
+    if (order.geckoTotal > 0) {
+      var gs = order.geckoShipping || {};
+      lines.push('분양 배송비: ' + (gs.fee ? formatPrice(gs.fee) : '무료') + (gs.name && gs.name !== '직접 수령' ? ' (' + gs.name + ' ' + (gs.detail || '') + ')' : ''));
+    }
+    if (order.supplyTotal > 0) {
+      var ss = order.suppliesShipping || {};
+      lines.push('용품 배송비: ' + (ss.free ? '무료 (5만 원 이상)' : formatPrice(ss.fee || 0)));
+    }
+    lines.push('최종 입금 금액: ' + formatPrice(order.totalPrice != null ? order.totalPrice : order.total));
     lines.push('입금계좌: ' + order.bank.bankName + ' ' + order.bank.accountNumber + ' ' + order.bank.accountHolder);
     lines.push('※ ' + order.notice);
     return lines.join('\n');
@@ -1262,6 +1958,7 @@
     loadCart();
     state.config = normalizeConfig(null);
     applyConfigToStatic();
+    loadPromo();
     bindEvents();
     handleRoute();
     loadData();
@@ -1275,7 +1972,18 @@
     normalizeCatalog: normalizeCatalog,
     isWebhookConfigured: isWebhookConfigured,
     refreshData: loadData,
-    accountSummary: accountSummary
+    accountSummary: accountSummary,
+    /* 검증용(공개 카탈로그를 건드리지 않고 임시 상품으로 화면·계산을 확인할 때) */
+    __setCatalogForTest: function (raw) {
+      state.catalog = normalizeCatalog(raw);
+      state.loaded = true;
+      state.loadError = null;
+      renderAll();
+    },
+    __shippingLoaded: function () { return !!state.shipping; },
+    __quoteForTest: function (cartLines) {
+      return quoteTotals(cartLines, state.checkout);
+    }
   };
 
   if (document.readyState === 'loading') {
