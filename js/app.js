@@ -564,10 +564,10 @@
     var none = { applied: false, code: '', rate: promo.rate, amount: 0, targetLabel: '' };
     if (!state.promo.valid || !promo.enabled) return none;
     var base = 0;
-    var targetLabel = '분역·용품 전체';
+    var targetLabel = '분양·용품 전체';
     if (promo.target === 'gecko') {
       base = totals.geckoTotal;
-      targetLabel = '분역 개체';
+      targetLabel = '분양 개체';
     } else if (promo.target === 'supply') {
       base = totals.supplyTotal;
       targetLabel = '용품';
@@ -721,8 +721,8 @@
 
   function shippingSummaryText(quote) {
     var parts = [];
-    if (quote.geckoShipping.carrier === 'direct') parts.push('분역: 직접 수령');
-    else parts.push('분역: ' + quote.geckoShipping.carrierName + ' (' + quote.geckoShipping.detail + ') ' + formatPrice(quote.geckoShipping.fee));
+    if (quote.geckoShipping.carrier === 'direct') parts.push('분양: 직접 수령');
+    else parts.push('분양: ' + quote.geckoShipping.carrierName + ' (' + quote.geckoShipping.detail + ') ' + formatPrice(quote.geckoShipping.fee));
     if (quote.suppliesShipping.enabled) {
       parts.push('용품: 택배 ' + (quote.suppliesShipping.free ? '무료배송' : formatPrice(quote.suppliesShipping.fee)));
     }
