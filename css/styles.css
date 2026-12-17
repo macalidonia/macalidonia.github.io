@@ -1013,6 +1013,8 @@ ul {
 }
 
 .care-close {
+  margin-top: 20px;
+  font-size: 0.94rem;
   font-weight: 600;
   color: var(--ivory);
 }
@@ -1025,6 +1027,12 @@ ul {
   margin-top: 20px;
   padding-top: 18px;
   border-top: 1px solid var(--ivory-14);
+}
+
+.care-cta .btn {
+  max-width: 100%;
+  white-space: normal;
+  text-align: center;
 }
 
 .care-link {
