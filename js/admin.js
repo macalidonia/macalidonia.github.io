@@ -641,8 +641,10 @@
       '<input class="text-input" id="cfgWebhook" type="url" value="' + esc(webhook) + '" placeholder="https://script.google.com/macros/s/.../exec" autocapitalize="off" autocomplete="off" spellcheck="false" />' +
       '<p class="form-hint">Apps Script 웹 앱을 배포해 나온 URL을 넣으면 주문 즉시 구글 시트에 기록되고 Gmail 알림이 발송됩니다. 비워 두면 주문 내역을 복사해 오픈채팅으로 보내는 방식으로 안내합니다. ' +
       (placeholderMode ? '<strong style="color:var(--charcoal)">현재는 자동 접수 미연결 상태입니다.</strong>' : '<strong style="color:var(--forest)">자동 접수 연결됨.</strong>') + '</p></div>' +
-      '<div class="form-field"><label for="cfgOpenChat">카카오톡 오픈채팅 URL</label>' +
+      '<div class="form-field"><label for="cfgOpenChat">카카오톡 오픈채팅방 URL (분양·용품·케어)</label>' +
       '<input class="text-input" id="cfgOpenChat" type="url" value="' + esc(c.openChatUrl) + '" autocapitalize="off" autocomplete="off" spellcheck="false" /></div>' +
+      '<div class="form-field"><label for="cfgDirectChat">대표 오픈톡 URL (그 외 문의)</label>' +
+      '<input class="text-input" id="cfgDirectChat" type="url" value="' + esc(c.directChatUrl) + '" autocapitalize="off" autocomplete="off" spellcheck="false" /></div>' +
       '</div>' +
       '<div class="admin-card">' +
       '<h3>입금 계좌 · 안내 문구</h3>' +
@@ -1101,6 +1103,7 @@
 
     var webhook = (byId('cfgWebhook').value || '').trim();
     var openChat = (byId('cfgOpenChat').value || '').trim();
+    var directChat = (byId('cfgDirectChat').value || '').trim();
     var bankName = (byId('cfgBank').value || '').trim();
     var accountNumber = (byId('cfgAccount').value || '').replace(/\s+/g, '');
     var accountHolder = (byId('cfgHolder').value || '').trim();
@@ -1114,6 +1117,7 @@
       return;
     }
     if (!/^https?:\/\//i.test(openChat)) { fail('오픈채팅 URL을 https://로 시작하는 주소로 입력해 주세요.'); return; }
+    if (!/^https?:\/\//i.test(directChat)) { fail('대표 오픈톡 URL을 https://로 시작하는 주소로 입력해 주세요.'); return; }
     if (!bankName || !accountNumber || !accountHolder) { fail('은행·계좌번호·예금주를 모두 입력해 주세요.'); return; }
     if (!notice) { fail('입금자명 안내 문구를 입력해 주세요.'); return; }
     if (methods.length === 0) { fail('수령 방법을 하나 이상 입력해 주세요.'); return; }
@@ -1121,6 +1125,7 @@
     var newConfig = window.MacApp.normalizeConfig(admin.config);
     newConfig.orderWebhookUrl = webhook;
     newConfig.openChatUrl = openChat;
+    newConfig.directChatUrl = directChat;
     newConfig.bank = { bankName: bankName, accountNumber: accountNumber, accountHolder: accountHolder };
     newConfig.orderNotice = notice;
     newConfig.pickupNote = pickupNote;
