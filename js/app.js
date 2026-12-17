@@ -43,6 +43,10 @@
     catalog: { version: 1, geckos: [], supplies: [] },
     cart: [],
     geckoFilter: 'all',
+    geckoMorphFilter: 'all',
+    detailImages: [],
+    detailIndex: 0,
+    lightbox: null,
     loaded: false,
     loadError: null,
     modal: null,
@@ -158,6 +162,8 @@
       weight: item.weight === '' || item.weight == null ? '' : String(item.weight),
       father: String(item.father || '').trim(),
       mother: String(item.mother || '').trim(),
+      sireImage: safeUrl(item.sireImage),
+      damImage: safeUrl(item.damImage),
       status: String(item.status || (kind === 'gecko' ? '분양중' : '판매중')),
       price: toNumber(item.price),
       images: images,
@@ -765,7 +771,7 @@
 
   function emptyGeckoHtml(filtered) {
     if (filtered) {
-      return '<div class="empty-state"><h3>해당 상태의 개체가 없어요</h3><p>다른 상태 필터를 선택해 보세요.</p></div>';
+      return '<div class="empty-state"><h3>선택한 조건의 개체가 없어요</h3><p>다른 상태나 모프 필터를 선택해 보세요.</p></div>';
     }
     return '<div class="empty-state"><img src="assets/logo-symbol.png" alt="" />' +
       '<h3>분양 개체를 준비하고 있어요</h3>' +
@@ -827,6 +833,41 @@
       '</article>';
   }
 
+  /* ---------- 모프 필터 ---------- */
+  function geckoMorphList() {
+    var seen = {};
+    var list = [];
+    (state.catalog.geckos || []).forEach(function (g) {
+      var morph = String(g.morph || '').trim();
+      if (!morph || seen[morph]) return;
+      seen[morph] = true;
+      list.push(morph);
+    });
+    list.sort(function (a, b) { return a.localeCompare(b, 'ko'); });
+    return list;
+  }
+
+  function renderGeckoMorphFilters() {
+    var wrap = byId('geckoMorphFilters');
+    if (!wrap) return;
+    var morphs = geckoMorphList();
+    if (!morphs.length) {
+      wrap.innerHTML = '';
+      wrap.hidden = true;
+      if (state.geckoMorphFilter !== 'all') state.geckoMorphFilter = 'all';
+      return;
+    }
+    if (state.geckoMorphFilter !== 'all' && morphs.indexOf(state.geckoMorphFilter) < 0) {
+      state.geckoMorphFilter = 'all';
+    }
+    var html = '<button class="chip' + (state.geckoMorphFilter === 'all' ? ' is-active' : '') + '" type="button" data-morph="all">전체 모프</button>';
+    morphs.forEach(function (morph) {
+      html += '<button class="chip' + (state.geckoMorphFilter === morph ? ' is-active' : '') + '" type="button" data-morph="' + escapeHtml(morph) + '">' + escapeHtml(morph) + '</button>';
+    });
+    wrap.innerHTML = html;
+    wrap.hidden = false;
+  }
+
   function renderGeckos() {
     var grid = byId('geckoGrid');
     if (!grid) return;
@@ -838,14 +879,17 @@
       grid.innerHTML = errorHtml();
       return;
     }
+    renderGeckoMorphFilters();
     var all = state.catalog.geckos;
     if (all.length === 0) {
       grid.innerHTML = emptyGeckoHtml(false);
       return;
     }
-    var filtered = state.geckoFilter === 'all'
-      ? all
-      : all.filter(function (g) { return g.status === state.geckoFilter; });
+    var filtered = all.filter(function (g) {
+      if (state.geckoFilter !== 'all' && g.status !== state.geckoFilter) return false;
+      if (state.geckoMorphFilter !== 'all' && String(g.morph || '').trim() !== state.geckoMorphFilter) return false;
+      return true;
+    });
     if (filtered.length === 0) {
       grid.innerHTML = emptyGeckoHtml(true);
       return;
@@ -937,6 +981,12 @@
   function closeModal() {
     var modal = byId('modal');
     if (!modal) return;
+    if (state.lightbox) {
+      state.lightbox = null;
+      renderLightbox();
+    }
+    state.detailImages = [];
+    state.detailIndex = 0;
     modal.hidden = true;
     var body = byId('modalBody');
     if (body) body.innerHTML = '';
@@ -948,20 +998,109 @@
     lastFocused = null;
   }
 
+  /* ---------- 사진 크게 보기 (라이트박스) ---------- */
+  function renderLightbox() {
+    var lb = byId('lightbox');
+    if (!lb) return;
+    var st = state.lightbox;
+    if (!st) {
+      lb.hidden = true;
+      document.body.classList.remove('lightbox-open');
+      return;
+    }
+    var img = byId('lightboxImg');
+    if (img) {
+      img.src = st.images[st.index];
+      img.alt = st.caption ? st.caption + ' 사진' : '사진';
+    }
+    var cap = byId('lightboxCaption');
+    if (cap) {
+      var parts = [];
+      if (st.caption) parts.push(st.caption);
+      if (st.images.length > 1) parts.push((st.index + 1) + ' / ' + st.images.length);
+      cap.textContent = parts.join('  ·  ');
+      cap.hidden = !cap.textContent;
+    }
+    var prev = lb.querySelector('[data-lightbox-prev]');
+    var next = lb.querySelector('[data-lightbox-next]');
+    if (prev) prev.hidden = st.images.length < 2;
+    if (next) next.hidden = st.images.length < 2;
+    lb.hidden = false;
+    document.body.classList.add('lightbox-open');
+  }
+
+  function syncDetailImage(index) {
+    state.detailIndex = index;
+    var main = byId('detailMainImg');
+    if (!main) return;
+    var src = state.detailImages[index];
+    if (!src) return;
+    main.src = src;
+    var thumbs = document.querySelectorAll('.detail-thumb');
+    for (var i = 0; i < thumbs.length; i++) {
+      thumbs[i].classList.toggle('is-active', i === index);
+    }
+  }
+
+  function openLightbox(images, index, caption) {
+    var list = (images || []).filter(Boolean);
+    if (!list.length) return;
+    var start = Math.max(0, Math.min(Number(index) || 0, list.length - 1));
+    state.lightbox = { images: list.slice(), index: start, caption: String(caption || '') };
+    renderLightbox();
+  }
+
+  function closeLightbox() {
+    if (!state.lightbox) return;
+    state.lightbox = null;
+    renderLightbox();
+  }
+
+  function stepLightbox(dir) {
+    var st = state.lightbox;
+    if (!st || st.images.length < 2) return;
+    st.index = (st.index + dir + st.images.length) % st.images.length;
+    renderLightbox();
+    if (state.detailImages.length) syncDetailImage(st.index);
+  }
+
   function detailGalleryHtml(item) {
     var images = item.images;
     if (!images.length) {
       return '<div class="detail-gallery-main detail-gallery-empty"><img src="assets/logo-symbol.png" alt="" /></div>';
     }
-    var html = '<div class="detail-gallery-main"><img id="detailMainImg" src="' + escapeHtml(images[0]) + '" alt="' + escapeHtml(item.name) + ' 사진" /></div>';
+    var html = '<button class="detail-gallery-main" type="button" data-zoom-main aria-label="' + escapeHtml(item.name) + ' 사진 크게 보기">' +
+      '<img id="detailMainImg" src="' + escapeHtml(images[0]) + '" alt="' + escapeHtml(item.name) + ' 사진" />' +
+      '<span class="zoom-hint" aria-hidden="true"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7" /><path d="M16.5 16.5 21 21" /></svg></span>' +
+      '</button>';
     if (images.length > 1) {
       html += '<div class="detail-thumbs">';
       images.forEach(function (src, idx) {
-        html += '<button class="detail-thumb' + (idx === 0 ? ' is-active' : '') + '" type="button" data-thumb-index="' + idx + '" aria-label="사진 ' + (idx + 1) + ' 보기">' +
+        html += '<button class="detail-thumb' + (idx === 0 ? ' is-active' : '') + '" type="button" data-thumb-index="' + idx + '" aria-label="사진 ' + (idx + 1) + ' 크게 보기">' +
           '<img src="' + escapeHtml(src) + '" alt="" /></button>';
       });
       html += '</div>';
     }
+    return html;
+  }
+
+  function parentMediaHtml(item) {
+    var entries = [];
+    if (item.sireImage) entries.push({ label: '부개체', name: item.father, img: item.sireImage });
+    if (item.damImage) entries.push({ label: '모개체', name: item.mother, img: item.damImage });
+    if (!entries.length) return '';
+    var html = '<div class="parent-media">' +
+      '<p class="parent-media-title">부모개체 사진 <span>사진을 누르면 크게 볼 수 있어요</span></p>' +
+      '<div class="parent-media-list">';
+    entries.forEach(function (entry) {
+      var caption = entry.label + (entry.name ? ' · ' + entry.name : '');
+      html += '<figure class="parent-media-item">' +
+        '<button class="parent-media-thumb" type="button" data-parent-photo="' + escapeHtml(entry.img) + '" data-parent-label="' + escapeHtml(caption) + '" aria-label="' + escapeHtml(caption) + ' 사진 크게 보기">' +
+        '<img src="' + escapeHtml(entry.img) + '" alt="" loading="lazy" /></button>' +
+        '<figcaption>' + escapeHtml(entry.label) + (entry.name ? ' <strong>' + escapeHtml(entry.name) + '</strong>' : '') + '</figcaption>' +
+        '</figure>';
+    });
+    html += '</div></div>';
     return html;
   }
 
@@ -972,6 +1111,8 @@
       return;
     }
     state.modal = { type: 'item', kind: kind, id: id };
+    state.detailImages = item.images.slice();
+    state.detailIndex = 0;
     var purchasable = isPurchasable(kind, item);
     var html = '<div class="detail">' + detailGalleryHtml(item);
 
@@ -989,9 +1130,10 @@
         '<div class="spec"><dt>성별</dt><dd>' + escapeHtml(item.sex) + '</dd></div>' +
         '<div class="spec"><dt>해칭일</dt><dd>' + escapeHtml(formatDate(item.hatchDate) || '-') + (age ? ' (' + escapeHtml(age) + ')' : '') + '</dd></div>' +
         '<div class="spec"><dt>체중</dt><dd>' + (item.weight !== '' ? escapeHtml(item.weight) + 'g' : '-') + '</dd></div>' +
-        '<div class="spec"><dt>부 (아비)</dt><dd>' + escapeHtml(item.father || '-') + '</dd></div>' +
-        '<div class="spec"><dt>모 (어미)</dt><dd>' + escapeHtml(item.mother || '-') + '</dd></div>' +
+        '<div class="spec"><dt>부개체</dt><dd>' + escapeHtml(item.father || '-') + '</dd></div>' +
+        '<div class="spec"><dt>모개체</dt><dd>' + escapeHtml(item.mother || '-') + '</dd></div>' +
         '</dl>';
+      html += parentMediaHtml(item);
     } else {
       html += '<dl class="spec-list">' +
         '<div class="spec"><dt>판매 상태</dt><dd>' + escapeHtml(item.status) + '</dd></div>' +
@@ -1040,16 +1182,23 @@
     var body = byId('modalBody');
 
     body.onclick = function (ev) {
-      var thumb = ev.target.closest ? ev.target.closest('[data-thumb-index]') : null;
+      if (!ev.target.closest) return;
+      var thumb = ev.target.closest('[data-thumb-index]');
       if (thumb) {
         var idx = Number(thumb.getAttribute('data-thumb-index'));
-        var main = byId('detailMainImg');
-        if (main && item.images[idx]) main.src = item.images[idx];
-        var thumbs = body.querySelectorAll('.detail-thumb');
-        for (var i = 0; i < thumbs.length; i++) thumbs[i].classList.toggle('is-active', thumbs[i] === thumb);
+        openLightbox(item.images, idx, item.name);
         return;
       }
-      if (ev.target.closest && ev.target.closest('[data-qty-inc]')) {
+      if (ev.target.closest('[data-zoom-main]')) {
+        openLightbox(item.images, state.detailIndex || 0, item.name);
+        return;
+      }
+      var parentPhoto = ev.target.closest('[data-parent-photo]');
+      if (parentPhoto) {
+        openLightbox([parentPhoto.getAttribute('data-parent-photo')], 0, parentPhoto.getAttribute('data-parent-label'));
+        return;
+      }
+      if (ev.target.closest('[data-qty-inc]')) {
         qty = Math.min(99, qty + 1);
         var qEl = byId('detailQty');
         if (qEl) qEl.textContent = String(qty);
@@ -1942,14 +2091,62 @@
         renderGeckos();
         return;
       }
+      var morphChip = target.closest('#geckoMorphFilters .chip');
+      if (morphChip) {
+        state.geckoMorphFilter = morphChip.getAttribute('data-morph') || 'all';
+        renderGeckoMorphFilters();
+        renderGeckos();
+        return;
+      }
+      if (target.closest('[data-lightbox-close]')) {
+        closeLightbox();
+        return;
+      }
+      if (target.closest('[data-lightbox-prev]')) {
+        stepLightbox(-1);
+        return;
+      }
+      if (target.closest('[data-lightbox-next]')) {
+        stepLightbox(1);
+        return;
+      }
+      if (target.id === 'lightbox') {
+        closeLightbox();
+        return;
+      }
     });
 
     document.addEventListener('keydown', function (ev) {
+      if (state.lightbox) {
+        if (ev.key === 'Escape') { closeLightbox(); return; }
+        if (ev.key === 'ArrowLeft') { stepLightbox(-1); return; }
+        if (ev.key === 'ArrowRight') { stepLightbox(1); return; }
+      }
       if (ev.key === 'Escape') {
         var modal = byId('modal');
         if (modal && !modal.hidden) closeModal();
       }
     });
+
+    var lightboxEl = byId('lightbox');
+    if (lightboxEl) {
+      var touchX = 0;
+      var touchY = 0;
+      lightboxEl.addEventListener('touchstart', function (ev) {
+        var t = ev.changedTouches && ev.changedTouches[0];
+        if (!t) return;
+        touchX = t.clientX;
+        touchY = t.clientY;
+      }, { passive: true });
+      lightboxEl.addEventListener('touchend', function (ev) {
+        if (!state.lightbox) return;
+        var t = ev.changedTouches && ev.changedTouches[0];
+        if (!t) return;
+        var dx = t.clientX - touchX;
+        var dy = t.clientY - touchY;
+        if (Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy)) stepLightbox(dx < 0 ? 1 : -1);
+      }, { passive: true });
+    }
 
     window.addEventListener('hashchange', handleRoute);
   }
