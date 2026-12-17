@@ -1,7 +1,28 @@
 {
   "version": 1,
-  "updatedAt": "2026-12-17T13:25:37.946Z",
+  "updatedAt": "2026-12-17T13:51:39.721Z",
   "geckos": [
+    {
+      "id": "gmxrm2d1jpdip",
+      "name": "슈팅스타",
+      "morph": "노멀 텐저린 드리피 화이트스팟 화이트크라운",
+      "sex": "암컷",
+      "hatchDate": "2026-05-15",
+      "weight": "12",
+      "father": "럭키",
+      "mother": "큐민",
+      "status": "분양중",
+      "price": 200000,
+      "images": [
+        "images/gmxrm2d1jpdip-1797515493183-0.jpg",
+        "images/gmxrm2d1jpdip-1797515495475-1.jpg",
+        "images/gmxrm2d1jpdip-1797515497705-2.jpg"
+      ],
+      "options": [],
+      "description": "",
+      "createdAt": "2026-12-17T13:51:39.721Z",
+      "updatedAt": "2026-12-17T13:51:39.721Z"
+    },
     {
       "id": "gmxrkaaqy26r0",
       "name": "크림이",
