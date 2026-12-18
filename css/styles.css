@@ -3319,3 +3319,15 @@ button.detail-gallery-main {
     flex: 1 1 auto;
   }
 }
+
+/* 모바일에서 모프 칩 줄이 페이지 밖으로 넘치지 않고 줄 안에서 가로 스크롤되도록 */
+.filter-stack .filter-chips {
+  max-width: 100%;
+  min-width: 0;
+}
+
+@media (max-width: 639px) {
+  .filter-stack .filter-chips {
+    width: 100%;
+  }
+}
