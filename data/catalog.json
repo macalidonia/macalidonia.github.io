@@ -1,7 +1,29 @@
 {
   "version": 1,
-  "updatedAt": "2026-12-17T14:50:10.661Z",
+  "updatedAt": "2026-12-18T03:14:05.628Z",
   "geckos": [
+    {
+      "id": "gmxsdrqjsuvl9",
+      "name": "밀키웨이",
+      "morph": "아잔틱 핀타입",
+      "sex": "미구분",
+      "hatchDate": "2026-10-11",
+      "weight": "2",
+      "father": "메스혈 (아잔틱)",
+      "mother": "야누스 (100헷아잔틱)",
+      "sireImage": "",
+      "damImage": "",
+      "status": "분양중",
+      "price": 800000,
+      "images": [
+        "images/gmxsdrqjsuvl9-1797563641485-0.jpg",
+        "images/gmxsdrqjsuvl9-1797563643710-1.jpg"
+      ],
+      "options": [],
+      "description": "",
+      "createdAt": "2026-12-18T03:14:05.627Z",
+      "updatedAt": "2026-12-18T03:14:05.627Z"
+    },
     {
       "id": "gmxrm2d1jpdip",
       "name": "슈팅스타",
