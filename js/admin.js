@@ -4,12 +4,16 @@
    - 선택 관리자 PIN 잠금 (SHA-256 해시 저장)
    - 분양/용품 등록·수정·삭제, 이미지 canvas 압축 업로드
    - data/catalog.json · data/config.json 을 GitHub Contents API 로 커밋
+   - 할인 코드 원문은 관리자 PIN 기반(PBKDF2 + AES-GCM)으로 암호화해 data/admin-codes.json 에 커밋
    ========================================================= */
 (function () {
   'use strict';
 
   var CFG_KEY = 'macalidonia_admin_cfg_v1';
   var SESSION_UNLOCK_KEY = 'macalidonia_admin_unlocked_v1';
+  var CODE_SESSION_KEY = 'macalidonia_admin_codes_key_v1';
+  var CODE_FILE = 'data/admin-codes.json';
+  var CODE_KDF_ITERATIONS = 310000;
 
   var GECKO_STATUS = ['분양중', '예약중', '분양완료'];
   var SUPPLY_STATUS = ['판매중', '품절'];
@@ -19,13 +23,21 @@
     connected: false,
     catalog: { version: 1, updatedAt: '', geckos: [], supplies: [] },
     config: null,
-    shas: { catalog: null, config: null },
+    shas: { catalog: null, config: null, adminCodes: null },
     tab: 'geckos',
     editing: null,
     formImages: [],
     formParents: { sire: null, dam: null },
     formOrderCode: { hash: '', plain: '' },
     pendingParent: '',
+    codeFile: null,
+    codeKey: null,
+    codeCrypto: null,
+    codeRecords: null,
+    codeError: '',
+    codeUnlockError: '',
+    codeNotice: null,
+    codeBusy: false,
     busy: false,
     message: null,
     view: 'loading',
@@ -120,19 +132,27 @@
   function orderCodeBodyHtml() {
     var hash = admin.formOrderCode ? admin.formOrderCode.hash : '';
     var plain = admin.formOrderCode ? admin.formOrderCode.plain : '';
+    if (!admin.codeKey || admin.codeError) {
+      var lockedHtml = '<div class="oc-status-row">' +
+        (hash ? '<span class="oc-badge is-set">코드 설정됨</span>' : '<span class="oc-badge">설정 안 됨</span>') +
+        '<span class="form-hint" style="margin:0">코드 원문은 관리자 PIN으로 암호화되어 저장됩니다.</span></div>' +
+        '<div class="oc-pin-warn">새 전용 코드를 만들거나 [할인 코드] 목록을 보려면 아래에서 관리자 PIN을 설정하거나 잠금을 해제해 주세요.</div>' +
+        codeUnlockInnerHtml();
+      return lockedHtml;
+    }
     var html = '<div class="oc-status-row">';
     if (hash) {
-      html += '<span class="oc-badge is-set">코드 설정됨</span><span class="form-hint" style="margin:0">SHA-256 해시로 저장됩니다. 코드 원문은 다시 표시되지 않습니다.</span>';
+      html += '<span class="oc-badge is-set">코드 설정됨</span><span class="form-hint" style="margin:0">catalog.json에는 SHA-256 해시만 남고, 코드 원문은 관리자 PIN으로 암호화되어 [할인 코드] 목록에 표시됩니다.</span>';
     } else {
       html += '<span class="oc-badge">설정 안 됨</span><span class="form-hint" style="margin:0">비워 두면 기존처럼 누구나 바로 장바구니에 담을 수 있습니다.</span>';
     }
     html += '</div>';
     if (plain) {
       html += '<div class="oc-plain-box">' +
-        '<p class="oc-plain-label">새 전용 코드 (지금 이 화면에서만 표시)</p>' +
+        '<p class="oc-plain-label">새 전용 코드 (저장 전에 복사해 두세요)</p>' +
         '<div class="oc-plain-row"><code id="ocPlainCode">' + esc(plain) + '</code>' +
         '<button class="btn-tiny" type="button" data-action="copy-ordercode">복사</button></div>' +
-        '<p class="form-hint">저장하기 전에 복사해 두세요. 저장하면 해시만 남고 코드 원문은 사이트·catalog.json 어디에도 저장되지 않습니다.</p></div>';
+        '<p class="form-hint">저장하면 catalog.json에는 해시만 남고, 코드 원문은 관리자 PIN으로 암호화되어 data/admin-codes.json에 저장됩니다. 저장한 뒤에도 [할인 코드] 탭에서 원문을 복사할 수 있습니다.</p></div>';
     }
     html += '<div class="oc-actions">' +
       '<button class="btn-tiny is-accent" type="button" data-action="gen-ordercode">' + (hash ? '새 코드 재생성' : '전용 코드 자동 생성') + '</button>' +
@@ -191,7 +211,7 @@
     return '<div class="form-field span-2 admin-ordercode" id="adminOrderCode">' +
       '<label>전용 주문 코드 <span style="font-weight:400;color:var(--charcoal-55)">(선택 · 코드를 입력한 손님만 장바구니 담기·주문 가능)</span></label>' +
       '<div class="oc-box">' +
-      '<p class="form-hint" style="margin-top:0">코드를 설정하면 공개 화면에서 <strong>가격은 그대로 보이고</strong>, 사장님에게 받은 코드를 입력한 손님만 장바구니에 담고 주문할 수 있습니다. 코드는 SHA-256 해시로만 저장되어 소스·catalog.json에 원문이 남지 않습니다.</p>' +
+      '<p class="form-hint" style="margin-top:0">코드를 설정하면 공개 화면에서 <strong>가격은 그대로 보이고</strong>, 사장님에게 받은 코드를 입력한 손님만 장바구니에 담고 주문할 수 있습니다. 공개 파일(catalog.json)에는 SHA-256 해시만 저장되고, 코드 원문은 관리자 PIN으로 암호화되어 data/admin-codes.json에 저장됩니다.</p>' +
       '<div id="adminOrderCodeBody">' + orderCodeBodyHtml() + '</div>' +
       '<div class="admin-form-grid" style="margin-top:10px">' +
       '<div class="form-field"><label for="ocDiscountType">전용 코드 할인 방식</label>' +
@@ -284,6 +304,322 @@
       return toHex(arr.buffer);
     }
     return String(Date.now()) + Math.random().toString(36).slice(2);
+  }
+
+  /* ---------- 할인 코드 암호화 (PBKDF2 + AES-GCM) ---------- */
+  function cryptoAvailable() {
+    return !!(window.crypto && window.crypto.subtle && window.TextEncoder && window.TextDecoder);
+  }
+
+  function bytesToB64(bytes) {
+    var u8 = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+    var binary = '';
+    var chunk = 0x8000;
+    for (var i = 0; i < u8.length; i += chunk) {
+      binary += String.fromCharCode.apply(null, u8.subarray(i, i + chunk));
+    }
+    return btoa(binary);
+  }
+
+  function b64ToBytes(text) {
+    var clean = String(text || '').replace(/\s/g, '');
+    var binary = atob(clean);
+    var out = new Uint8Array(binary.length);
+    for (var i = 0; i < binary.length; i++) out[i] = binary.charCodeAt(i);
+    return out;
+  }
+
+  function randomB64(byteCount) {
+    var arr = new Uint8Array(byteCount);
+    if (window.crypto && window.crypto.getRandomValues) {
+      window.crypto.getRandomValues(arr);
+    } else {
+      for (var i = 0; i < byteCount; i++) arr[i] = Math.floor(Math.random() * 256);
+    }
+    return bytesToB64(arr);
+  }
+
+  async function deriveCodeCryptoKey(pin, saltB64, iterations) {
+    var baseKey = await window.crypto.subtle.importKey(
+      'raw',
+      new TextEncoder().encode(String(pin)),
+      'PBKDF2',
+      false,
+      ['deriveKey']
+    );
+    return window.crypto.subtle.deriveKey(
+      { name: 'PBKDF2', salt: b64ToBytes(saltB64), iterations: iterations, hash: 'SHA-256' },
+      baseKey,
+      { name: 'AES-GCM', length: 256 },
+      true,
+      ['encrypt', 'decrypt']
+    );
+  }
+
+  async function importCodeCryptoKey(keyB64) {
+    return window.crypto.subtle.importKey('raw', b64ToBytes(keyB64), { name: 'AES-GCM' }, true, ['encrypt', 'decrypt']);
+  }
+
+  async function encryptCodeFile(records, key, saltB64, iterations) {
+    var payload = JSON.stringify({ version: 1, records: records });
+    var iv = window.crypto.getRandomValues(new Uint8Array(12));
+    var cipher = await window.crypto.subtle.encrypt({ name: 'AES-GCM', iv: iv }, key, new TextEncoder().encode(payload));
+    return {
+      version: 1,
+      algorithm: 'AES-GCM-256',
+      kdf: 'PBKDF2-SHA256',
+      iterations: iterations,
+      salt: saltB64,
+      iv: bytesToB64(iv),
+      ciphertext: bytesToB64(cipher),
+      updatedAt: nowIso()
+    };
+  }
+
+  async function decryptCodeFile(file, key) {
+    if (!file || !file.iv || !file.ciphertext) return [];
+    var iv = b64ToBytes(file.iv);
+    var cipher = b64ToBytes(file.ciphertext);
+    var plain = await window.crypto.subtle.decrypt({ name: 'AES-GCM', iv: iv }, key, cipher);
+    var text = new TextDecoder('utf-8').decode(plain);
+    var parsed = JSON.parse(text);
+    var records = parsed && Array.isArray(parsed.records) ? parsed.records : (Array.isArray(parsed) ? parsed : []);
+    return records.filter(function (r) { return r && typeof r === 'object' && r.kind && r.targetId; });
+  }
+
+  function readCodeSession() {
+    try {
+      var raw = sessionStorage.getItem(CODE_SESSION_KEY);
+      if (!raw) return null;
+      var rec = JSON.parse(raw);
+      if (!rec || !rec.keyB64 || !rec.salt || !rec.iterations) return null;
+      return rec;
+    } catch (e) {
+      return null;
+    }
+  }
+
+  function writeCodeSession() {
+    try {
+      if (admin.codeCrypto) sessionStorage.setItem(CODE_SESSION_KEY, JSON.stringify(admin.codeCrypto));
+    } catch (e) { /* ignore */ }
+  }
+
+  function clearCodeSessionKey() {
+    admin.codeKey = null;
+    admin.codeCrypto = null;
+    admin.codeRecords = null;
+    try { sessionStorage.removeItem(CODE_SESSION_KEY); } catch (e) { /* ignore */ }
+  }
+
+  async function initCodeCryptoFromPin(pin) {
+    if (!cryptoAvailable()) {
+      admin.codeError = '이 브라우저에서는 암호화 기능(Web Crypto)을 사용할 수 없습니다. 최신 브라우저로 열어 주세요.';
+      admin.codeKey = null;
+      admin.codeCrypto = null;
+      admin.codeRecords = null;
+      return false;
+    }
+    var file = admin.codeFile && admin.codeFile.salt ? admin.codeFile : null;
+    var salt = file ? String(file.salt) : randomB64(16);
+    var iterations = file && Number(file.iterations) > 10000 ? Math.round(Number(file.iterations)) : CODE_KDF_ITERATIONS;
+    var key = await deriveCodeCryptoKey(pin, salt, iterations);
+    var rawKey = await window.crypto.subtle.exportKey('raw', key);
+    admin.codeKey = key;
+    admin.codeCrypto = { salt: salt, iterations: iterations, keyB64: bytesToB64(rawKey) };
+    writeCodeSession();
+    admin.codeError = '';
+    if (file && file.ciphertext) {
+      try {
+        admin.codeRecords = await decryptCodeFile(file, key);
+      } catch (e) {
+        admin.codeRecords = null;
+        admin.codeError = 'PIN으로 암호화된 할인 코드 목록을 풀지 못했습니다. PIN이 다르거나 데이터가 손상되었습니다.';
+      }
+    } else {
+      admin.codeRecords = [];
+    }
+    return true;
+  }
+
+  async function loadAdminCodeFile() {
+    try {
+      var f = await ghGetFile(CODE_FILE);
+      admin.shas.adminCodes = f.sha;
+      var parsed = JSON.parse(f.text);
+      admin.codeFile = parsed && typeof parsed === 'object' ? parsed : null;
+    } catch (err) {
+      if (err.status === 404) {
+        admin.shas.adminCodes = null;
+        admin.codeFile = null;
+      } else {
+        admin.codeFile = null;
+        admin.codeError = '암호화된 할인 코드 파일을 불러오지 못했습니다: ' + (err && err.message ? err.message : '오류');
+      }
+    }
+  }
+
+  async function syncCodeStateAfterLoad() {
+    if (!admin.codeKey && admin.cfg && admin.cfg.pinHash) {
+      var stored = readCodeSession();
+      if (stored) {
+        try {
+          admin.codeKey = await importCodeCryptoKey(stored.keyB64);
+          admin.codeCrypto = stored;
+        } catch (e) {
+          clearCodeSessionKey();
+        }
+      }
+    }
+    if (!admin.codeKey) return;
+    if (admin.codeCrypto && admin.codeFile && admin.codeFile.salt && String(admin.codeFile.salt) !== String(admin.codeCrypto.salt)) {
+      /* 다른 기기에서 PIN이 바뀌거나 목록이 새로 만들어짐 → 이 세션의 키로는 풀 수 없으므로 PIN을 다시 묻는다 */
+      clearCodeSessionKey();
+      admin.codeError = '';
+      return;
+    }
+    if (admin.codeFile && admin.codeFile.ciphertext) {
+      try {
+        admin.codeRecords = await decryptCodeFile(admin.codeFile, admin.codeKey);
+        admin.codeError = '';
+      } catch (e) {
+        admin.codeRecords = null;
+        admin.codeError = 'PIN으로 암호화된 할인 코드 목록을 풀지 못했습니다. PIN이 다르거나 데이터가 손상되었습니다.';
+      }
+    } else {
+      admin.codeRecords = [];
+    }
+  }
+
+  /* 현재 catalog·config 상태를 기준으로 암호화 목록 레코드를 만든다.
+     - 개체: orderCodeHash 와 원문 해시가 일치하는 기록만 유지 (기존 해시만 있고 원문이 없으면 제외)
+     - 일반 할인 코드: config.promoCodes 를 기준으로 기록 생성/갱신 */
+  function canonicalRecords() {
+    var old = Array.isArray(admin.codeRecords) ? admin.codeRecords : [];
+    var out = [];
+    (admin.catalog.geckos || []).forEach(function (g) {
+      if (!g.orderCodeHash) return;
+      var rec = null;
+      for (var i = 0; i < old.length; i++) {
+        if (old[i] && old[i].kind === 'gecko' && old[i].targetId === g.id) { rec = old[i]; break; }
+      }
+      if (rec && rec.code && window.MacApp.orderCodeHashFor(g.id, rec.code) === g.orderCodeHash) {
+        out.push({
+          id: rec.id || ('code_' + g.id),
+          kind: 'gecko',
+          targetId: g.id,
+          targetName: g.name,
+          code: rec.code,
+          discountType: g.orderDiscountType || 'none',
+          discountValue: Number(g.orderDiscountValue) || 0,
+          createdAt: rec.createdAt || g.createdAt || nowIso()
+        });
+      }
+    });
+    (admin.config && admin.config.promoCodes ? admin.config.promoCodes : []).forEach(function (p) {
+      var rec = null;
+      for (var j = 0; j < old.length; j++) {
+        if (old[j] && old[j].kind === 'promo' && old[j].targetId === p.id) { rec = old[j]; break; }
+      }
+      out.push({
+        id: (rec && rec.id) ? rec.id : p.id,
+        kind: 'promo',
+        targetId: p.id,
+        targetName: p.label || '일반 할인 코드',
+        code: String(p.code || '').trim().toUpperCase(),
+        discountType: p.type === 'amount' ? 'amount' : 'rate',
+        discountValue: p.type === 'amount' ? (Number(p.amount) || 0) : (Number(p.rate) || 0),
+        target: p.target || 'all',
+        label: p.label || '',
+        enabled: p.enabled !== false,
+        createdAt: (rec && rec.createdAt) ? rec.createdAt : (p.createdAt || nowIso())
+      });
+    });
+    return out;
+  }
+
+  async function ghPutTextWithRetry(path, text, message, sha) {
+    try {
+      var res = await ghPutText(path, text, message, sha);
+      return (res && res.content && res.content.sha) ? res.content.sha : sha;
+    } catch (err) {
+      if (err.status === 409 || err.status === 422) {
+        var latest = await ghGetFile(path);
+        var res2 = await ghPutText(path, text, message, latest.sha);
+        return (res2 && res2.content && res2.content.sha) ? res2.content.sha : latest.sha;
+      }
+      throw err;
+    }
+  }
+
+  async function saveAdminCodes(message, records) {
+    if (!admin.codeKey || !admin.codeCrypto) {
+      throw new Error('관리자 PIN 잠금이 해제되어 있어야 암호화 목록을 저장할 수 있습니다.');
+    }
+    if (!Array.isArray(records) && admin.codeRecords === null) {
+      throw new Error('암호화된 목록을 복호화하지 못한 상태에서는 저장할 수 없습니다. PIN을 다시 입력해 주세요.');
+    }
+    if (!cryptoAvailable()) throw new Error('이 브라우저에서는 암호화를 사용할 수 없습니다.');
+    var recs = Array.isArray(records) ? records : canonicalRecords();
+    var file = await encryptCodeFile(recs, admin.codeKey, admin.codeCrypto.salt, admin.codeCrypto.iterations);
+    var text = JSON.stringify(file, null, 2) + '\n';
+    var newSha = await ghPutTextWithRetry(CODE_FILE, text, message || 'Update encrypted admin code list', admin.shas.adminCodes);
+    admin.shas.adminCodes = newSha;
+    admin.codeFile = file;
+    admin.codeRecords = recs;
+  }
+
+  function rememberGeckoCode(gecko, plainCode) {
+    var old = Array.isArray(admin.codeRecords) ? admin.codeRecords.slice() : [];
+    var existing = null;
+    for (var i = 0; i < old.length; i++) {
+      if (old[i] && old[i].kind === 'gecko' && old[i].targetId === gecko.id) { existing = old[i]; break; }
+    }
+    var rest = old.filter(function (r) { return !(r && r.kind === 'gecko' && r.targetId === gecko.id); });
+    var next = null;
+    if (gecko.orderCodeHash) {
+      var code = plainCode ? window.MacApp.normalizeCodeInput(plainCode) : '';
+      var existingMatches = !!(existing && existing.code && window.MacApp.orderCodeHashFor(gecko.id, existing.code) === gecko.orderCodeHash);
+      if (!code && existingMatches) code = existing.code;
+      if (code) {
+        next = {
+          id: (existing && existing.id) ? existing.id : ('code_' + gecko.id),
+          kind: 'gecko',
+          targetId: gecko.id,
+          targetName: gecko.name,
+          code: code,
+          discountType: gecko.orderDiscountType || 'none',
+          discountValue: Number(gecko.orderDiscountValue) || 0,
+          createdAt: (existingMatches && existing.createdAt) ? existing.createdAt : nowIso()
+        };
+      }
+    }
+    if (next) rest.push(next);
+    var changed = JSON.stringify(existing || null) !== JSON.stringify(next || null);
+    admin.codeRecords = rest;
+    return changed;
+  }
+
+  function syncPrimaryPromo() {
+    var list = (admin.config && admin.config.promoCodes) ? admin.config.promoCodes : [];
+    var picked = null;
+    for (var i = 0; i < list.length; i++) {
+      if (list[i].enabled !== false) { picked = list[i]; break; }
+    }
+    if (!picked && list.length) picked = list[0];
+    if (picked) {
+      admin.config.promo = {
+        code: picked.code,
+        type: picked.type,
+        rate: picked.rate,
+        amount: picked.amount,
+        target: picked.target,
+        enabled: picked.enabled !== false,
+        label: picked.label
+      };
+    } else {
+      admin.config.promo = { code: '', type: 'rate', rate: 10, amount: 0, target: 'all', enabled: false, label: '톡방 멤버 할인' };
+    }
   }
 
   /* ---------- base64 utf-8 ---------- */
@@ -397,6 +733,8 @@
         throw err2;
       }
     }
+    await loadAdminCodeFile();
+    await syncCodeStateAfterLoad();
   }
 
   async function saveCatalog(message) {
@@ -559,9 +897,13 @@
   }
 
   function tabsHtml() {
+    var codeCount = 0;
+    (admin.catalog.geckos || []).forEach(function (g) { if (g.orderCodeHash) codeCount += 1; });
+    codeCount += (admin.config && admin.config.promoCodes ? admin.config.promoCodes.length : 0);
     var tabs = [
       { id: 'geckos', label: '분양', count: admin.catalog.geckos.length },
       { id: 'supplies', label: '용품', count: admin.catalog.supplies.length },
+      { id: 'codes', label: '할인 코드', count: codeCount },
       { id: 'config', label: '주문·설정', count: null },
       { id: 'account', label: '연결', count: null }
     ];
@@ -930,42 +1272,192 @@
       '<input class="text-input" id="cfgMethods" type="text" value="' + esc((c.deliveryMethods || []).join(', ')) + '" /></div>' +
       '</div>' +
       '<div class="admin-card">' +
-      '<h3>할인 코드 · 배송비</h3>' +
+      '<h3>할인 코드</h3>' +
+      '<p class="form-hint" style="margin-top:0">일반 할인 코드는 <strong>[할인 코드]</strong> 탭에서 추가·복사·삭제합니다. 코드 원문은 관리자 PIN으로 암호화되어 data/admin-codes.json에 저장됩니다.</p>' +
+      '<div class="admin-form-actions"><button class="btn btn-small btn-outline" type="button" data-action="go-codes">할인 코드 목록 열기 →</button></div>' +
+      '</div>' +
+      '<div class="admin-card">' +
+      '<h3>배송비</h3>' +
       '<div class="admin-form-grid">' +
-      '<div class="form-field"><label for="cfgPromoCode">할인 코드</label>' +
-      '<div class="promo-row" style="gap:6px"><input class="text-input" id="cfgPromoCode" type="text" value="' + esc(c.promo.code) + '" autocapitalize="characters" autocomplete="off" spellcheck="false" />' +
-      '<button class="btn-tiny" type="button" data-action="gen-promocode">자동 생성</button>' +
-      '<button class="btn-tiny" type="button" data-action="copy-promocode">복사</button></div>' +
-      '<p class="form-hint">대소문자 구분 없이 비교합니다. 코드는 오픈채팅방 공지에만 안내해 주세요.</p></div>' +
-      '<div class="form-field"><label for="cfgPromoType">할인 방식</label>' +
-      '<select class="select-input" id="cfgPromoType">' +
-      '<option value="rate"' + (c.promo.type !== 'amount' ? ' selected' : '') + '>정률 할인 (%)</option>' +
-      '<option value="amount"' + (c.promo.type === 'amount' ? ' selected' : '') + '>정액 할인 (원)</option>' +
-      '</select></div>' +
-      '<div class="form-field" id="cfgPromoRateField"' + (c.promo.type === 'amount' ? ' hidden' : '') + '><label for="cfgPromoRate">할인율 (%)</label>' +
-      '<input class="text-input" id="cfgPromoRate" type="number" min="1" max="100" step="1" value="' + esc(c.promo.rate) + '" /></div>' +
-      '<div class="form-field" id="cfgPromoAmountField"' + (c.promo.type === 'amount' ? '' : ' hidden') + '><label for="cfgPromoAmount">할인 금액 (원)</label>' +
-      '<input class="text-input" id="cfgPromoAmount" type="number" min="0" step="100" value="' + esc(c.promo.amount || 0) + '" /></div>' +
-      '<div class="form-field"><label for="cfgPromoTarget">할인 대상</label>' +
-      '<select class="select-input" id="cfgPromoTarget">' +
-      '<option value="all"' + (c.promo.target === 'all' ? ' selected' : '') + '>분양 + 용품 전체</option>' +
-      '<option value="gecko"' + (c.promo.target === 'gecko' ? ' selected' : '') + '>분양만</option>' +
-      '<option value="supply"' + (c.promo.target === 'supply' ? ' selected' : '') + '>용품만</option>' +
-      '</select></div>' +
-      '<div class="form-field"><label for="cfgPromoLabel">할인 안내 문구</label>' +
-      '<input class="text-input" id="cfgPromoLabel" type="text" value="' + esc(c.promo.label) + '" /></div>' +
-      '<div class="form-field span-2"><label class="check-row" style="margin-top:4px"><input type="checkbox" id="cfgPromoEnabled"' + (c.promo.enabled ? ' checked' : '') + ' /> 할인 코드 사용</label>' +
-      '<p class="form-hint">배송비에는 할인이 적용되지 않습니다.</p></div>' +
       '<div class="form-field"><label for="cfgSupplyFee">용품 기본 배송료 (원)</label>' +
       '<input class="text-input" id="cfgSupplyFee" type="number" min="0" step="100" value="' + esc(c.shipping.suppliesBaseFee) + '" /></div>' +
       '<div class="form-field"><label for="cfgSupplyFree">용품 무료배송 기준 (원)</label>' +
       '<input class="text-input" id="cfgSupplyFree" type="number" min="0" step="1000" value="' + esc(c.shipping.suppliesFreeThreshold) + '" />' +
-      '<p class="form-hint">용품 금액만 합산합니다. 분양 금액은 포함하지 않습니다.</p></div>' +
+      '<p class="form-hint">용품 금액만 합산합니다. 분양 금액은 포함하지 않습니다. 배송비에는 할인이 적용되지 않습니다.</p></div>' +
       '</div>' +
       '<div id="configError" class="form-error" hidden></div>' +
       '<div class="admin-form-actions"><button class="btn btn-primary" type="submit" id="configSaveBtn">설정 저장</button></div>' +
       '</div>' +
       '</form>';
+  }
+
+  /* ---------- 할인 코드 목록 탭 (PIN 암호화 목록) ---------- */
+  function codeUnlockInnerHtml() {
+    var hasPin = !!(admin.cfg && admin.cfg.pinHash);
+    var html = '<div class="code-unlock-box">' +
+      '<p class="code-unlock-title">' + (hasPin ? '🔒 할인 코드 목록 잠금 해제' : '🔐 관리자 PIN 설정') + '</p>' +
+      '<p class="form-hint" style="margin-top:2px">' + (hasPin
+        ? '관리자 PIN을 입력하면 암호화된 할인 코드 목록을 복호화해 표시합니다. 폰·PC 어디서든 같은 PIN으로 볼 수 있습니다.'
+        : '할인 코드 목록을 쓰려면 관리자 PIN(숫자 4~8자리)을 먼저 설정해 주세요. 이 PIN으로 코드 원문이 암호화되어 저장되며, 폰·PC 어디서든 같은 PIN으로 목록을 볼 수 있습니다. 6자리 이상을 권장합니다.') + '</p>' +
+      '<div class="code-unlock-row">' +
+      '<input class="text-input" id="codePinInput" type="password" inputmode="numeric" maxlength="8" autocomplete="off" placeholder="' + (hasPin ? '관리자 PIN' : '새 PIN (4~8자리)') + '" />' +
+      (hasPin ? '' : '<input class="text-input" id="codePinInput2" type="password" inputmode="numeric" maxlength="8" autocomplete="off" placeholder="PIN 확인" />') +
+      '<button class="btn btn-small btn-primary" type="button" data-action="unlock-codes">' + (hasPin ? '잠금 해제' : 'PIN 설정') + '</button>' +
+      '</div>' +
+      '<div id="codeUnlockError" class="form-error"' + (admin.codeUnlockError ? '' : ' hidden') + '>' + esc(admin.codeUnlockError || '') + '</div>' +
+      '</div>';
+    return html;
+  }
+
+  function codeDiscountText(rec) {
+    var t = rec.discountType || 'none';
+    var v = Number(rec.discountValue) || 0;
+    if (t === 'amount' && v > 0) return fmt(v) + ' 할인';
+    if (t === 'rate' && v > 0) return v + '% 할인';
+    return '할인 없음';
+  }
+
+  function promoTargetText(target) {
+    if (target === 'gecko') return '분양만';
+    if (target === 'supply') return '용품만';
+    return '분양·용품 전체';
+  }
+
+  function geckoCodeEntries() {
+    var recs = Array.isArray(admin.codeRecords) ? admin.codeRecords : [];
+    var out = [];
+    (admin.catalog.geckos || []).forEach(function (g) {
+      if (!g.orderCodeHash) return;
+      var rec = null;
+      for (var i = 0; i < recs.length; i++) {
+        if (recs[i] && recs[i].kind === 'gecko' && recs[i].targetId === g.id) { rec = recs[i]; break; }
+      }
+      var code = '';
+      if (rec && rec.code && window.MacApp.orderCodeHashFor(g.id, rec.code) === g.orderCodeHash) code = rec.code;
+      out.push({
+        gecko: g,
+        code: code,
+        discountType: g.orderDiscountType || 'none',
+        discountValue: Number(g.orderDiscountValue) || 0,
+        createdAt: (rec && rec.createdAt) ? rec.createdAt : (g.updatedAt || g.createdAt || '')
+      });
+    });
+    return out;
+  }
+
+  function promoCodeEntries() {
+    var recs = Array.isArray(admin.codeRecords) ? admin.codeRecords : [];
+    var out = [];
+    (admin.config.promoCodes || []).forEach(function (p) {
+      var rec = null;
+      for (var i = 0; i < recs.length; i++) {
+        if (recs[i] && recs[i].kind === 'promo' && recs[i].targetId === p.id) { rec = recs[i]; break; }
+      }
+      out.push({
+        promo: p,
+        code: String(p.code || '').trim().toUpperCase(),
+        discountType: p.type === 'amount' ? 'amount' : 'rate',
+        discountValue: p.type === 'amount' ? (Number(p.amount) || 0) : (Number(p.rate) || 0),
+        target: p.target || 'all',
+        enabled: p.enabled !== false,
+        label: p.label || '',
+        createdAt: (rec && rec.createdAt) ? rec.createdAt : (p.createdAt || '')
+      });
+    });
+    return out;
+  }
+
+  function codeRowHtml(entry, kind) {
+    var isGecko = kind === 'gecko';
+    var id = isGecko ? entry.gecko.id : entry.promo.id;
+    var title = isGecko ? entry.gecko.name : (entry.label || '일반 할인 코드');
+    var discount = codeDiscountText({ discountType: entry.discountType, discountValue: entry.discountValue });
+    var meta = [];
+    if (isGecko) {
+      meta.push('개체 상태 ' + entry.gecko.status);
+      if (entry.gecko.price != null) meta.push('분양가 ' + fmt(entry.gecko.price));
+    } else {
+      meta.push('할인 대상 ' + promoTargetText(entry.target));
+      meta.push(entry.enabled ? '사용 중' : '사용 중지');
+    }
+    if (entry.createdAt) meta.push('생성 ' + formatDateShort(entry.createdAt));
+    var codeHtml = entry.code
+      ? '<div class="code-plain-row"><code class="code-plain">' + esc(entry.code) + '</code><span class="code-discount-tag">' + esc(discount) + '</span></div>'
+      : '<div class="code-plain-row"><code class="code-plain is-missing">원문 미기록 (새 코드 재발급 시 표시)</code><span class="code-discount-tag">' + esc(discount) + '</span></div>';
+    return '<div class="code-row' + (isGecko ? '' : ' is-promo') + '" data-code-row="' + esc(kind + ':' + id) + '">' +
+      '<div class="code-row-main">' +
+      '<div class="code-row-title"><span class="code-target">' + esc(title) + '</span>' +
+      (isGecko ? ' <span class="admin-pill admin-pill-code">개체 전용</span>' : ' <span class="admin-pill badge-on">일반 할인</span>') + '</div>' +
+      codeHtml +
+      '<div class="code-row-meta">' + esc(meta.filter(Boolean).join(' · ')) + '</div>' +
+      '</div>' +
+      '<div class="code-row-actions">' +
+      '<button class="btn-tiny" type="button" data-action="copy-code" data-kind="' + esc(kind) + '" data-id="' + esc(id) + '"' + (entry.code ? '' : ' disabled') + '>복사</button>' +
+      '<button class="btn-tiny is-danger" type="button" data-action="delete-code" data-kind="' + esc(kind) + '" data-id="' + esc(id) + '">삭제</button>' +
+      '</div>' +
+      '</div>';
+  }
+
+  function codesTabHtml() {
+    if (!admin.codeKey) {
+      return '<div class="admin-card">' +
+        '<h3>할인 코드 목록</h3>' +
+        '<p class="form-hint" style="margin-top:0">개체 전용 코드와 일반 할인 코드의 원문은 관리자 PIN으로 암호화(PBKDF2 + AES-GCM)되어 <code>data/admin-codes.json</code>에 저장됩니다. 저장소를 직접 열어도 salt·iv·암호문만 보입니다.</p>' +
+        (admin.codeError ? '<div class="admin-msg is-err">' + esc(admin.codeError) + '</div>' : '') +
+        '<div id="codeUnlockSlot">' + codeUnlockInnerHtml() + '</div>' +
+        '</div>';
+    }
+    if (admin.codeError) {
+      return '<div class="admin-card">' +
+        '<h3>할인 코드 목록</h3>' +
+        '<div class="admin-msg is-err">' + esc(admin.codeError) + '</div>' +
+        '<div id="codeUnlockSlot">' + codeUnlockInnerHtml() + '</div>' +
+        '</div>';
+    }
+    var geckoRows = geckoCodeEntries();
+    var promoRows = promoCodeEntries();
+    var html = '';
+    if (admin.codeNotice) {
+      html += '<div class="admin-msg ' + (admin.codeNotice.type === 'ok' ? 'is-ok' : 'is-err') + '">' + esc(admin.codeNotice.text) + '</div>';
+    }
+    html += '<div class="admin-card">' +
+      '<div class="codes-head"><div><h3 style="margin-bottom:2px">할인 코드 목록</h3>' +
+      '<p class="form-hint" style="margin-top:0">개체 전용 코드 ' + geckoRows.length + '개 · 일반 할인 코드 ' + promoRows.length + '개. 코드 원문은 관리자 PIN으로 암호화(PBKDF2 + AES-GCM)되어 <code>data/admin-codes.json</code>에 저장되고, PIN으로 잠금을 해제한 이 화면에서만 복호화됩니다.</p></div>' +
+      '<div class="codes-head-actions"><button class="btn-tiny" type="button" data-action="lock-codes">🔒 목록 잠그기</button></div></div>' +
+      '</div>';
+    html += '<div class="admin-card">' +
+      '<h3 style="margin-bottom:4px">개체 전용 코드 <span class="admin-tab-count">' + geckoRows.length + '</span></h3>' +
+      '<p class="form-hint" style="margin-top:0">개체를 등록·수정할 때 전용 코드를 생성하면 코드 원문이 자동으로 이 목록에 암호화 저장됩니다. [삭제]를 누르면 해당 개체의 코드 잠금과 할인이 해제되어 누구나 주문할 수 있게 됩니다.</p>' +
+      (geckoRows.length
+        ? '<div class="code-list">' + geckoRows.map(function (e) { return codeRowHtml(e, 'gecko'); }).join('') + '</div>'
+        : '<p class="code-empty">설정된 개체 전용 코드가 없습니다.</p>') +
+      '</div>';
+    html += '<div class="admin-card">' +
+      '<h3 style="margin-bottom:4px">일반 할인 코드 <span class="admin-tab-count">' + promoRows.length + '</span></h3>' +
+      '<p class="form-hint" style="margin-top:0">주문서의 [할인 코드] 칸에 입력하면 적용되는 코드입니다. 여러 개를 등록할 수 있고, 고객은 한 번에 하나만 적용할 수 있습니다.</p>' +
+      (promoRows.length
+        ? '<div class="code-list">' + promoRows.map(function (e) { return codeRowHtml(e, 'promo'); }).join('') + '</div>'
+        : '<p class="code-empty">등록된 일반 할인 코드가 없습니다.</p>') +
+      '<div class="code-add-box">' +
+      '<p class="code-add-title">새 일반 할인 코드 추가</p>' +
+      '<div class="admin-form-grid">' +
+      '<div class="form-field"><label for="newPromoCode">할인 코드</label>' +
+      '<div class="promo-row" style="gap:6px"><input class="text-input" id="newPromoCode" type="text" placeholder="예: MACAL-2026" autocapitalize="characters" autocomplete="off" spellcheck="false" maxlength="32" />' +
+      '<button class="btn-tiny" type="button" data-action="gen-promocode">자동 생성</button></div></div>' +
+      '<div class="form-field"><label for="newPromoType">할인 방식</label>' +
+      '<select class="select-input" id="newPromoType"><option value="rate">정률 할인 (%)</option><option value="amount">정액 할인 (원)</option></select></div>' +
+      '<div class="form-field"><label for="newPromoValue" id="newPromoValueLabel">할인율 (%)</label>' +
+      '<input class="text-input" id="newPromoValue" type="number" inputmode="numeric" min="1" max="100" step="1" placeholder="예: 10" /></div>' +
+      '<div class="form-field"><label for="newPromoTarget">할인 대상</label>' +
+      '<select class="select-input" id="newPromoTarget"><option value="all">분양 + 용품 전체</option><option value="gecko">분양만</option><option value="supply">용품만</option></select></div>' +
+      '<div class="form-field span-2"><label for="newPromoLabel">할인 안내 문구 (관리자 목록에 표시)</label>' +
+      '<input class="text-input" id="newPromoLabel" type="text" placeholder="예: 톡방 멤버 할인" maxlength="30" /></div>' +
+      '</div>' +
+      '<div id="codeAddError" class="form-error" hidden></div>' +
+      '<div class="admin-form-actions"><button class="btn btn-small btn-primary" type="button" data-action="add-promo-code">+ 일반 할인 코드 추가</button></div>' +
+      '</div>' +
+      '</div>';
+    return html;
   }
 
   function accountTabHtml() {
@@ -979,7 +1471,7 @@
       '<div class="form-field"><label>토큰 (이 브라우저에만 저장)</label><input class="text-input" type="text" value="' + esc(masked) + '" readonly /></div>' +
       '<div class="form-field"><label>관리자 PIN</label><input class="text-input" type="text" value="' + (cfg.pinHash ? '설정됨' : '미설정') + '" readonly /></div>' +
       '</div>' +
-      '<p class="admin-note">토큰은 이 브라우저의 <strong>localStorage</strong>에만 저장되며 사이트 코드·저장소에는 들어가지 않습니다. 공용 기기에서 사용했다면 아래 <strong>연결 해제</strong>로 삭제해 주세요. PIN은 관리자 화면 진입을 막는 잠금 장치이며, 토큰 자체를 암호화하지는 않습니다.</p>' +
+      '<p class="admin-note">토큰은 이 브라우저의 <strong>localStorage</strong>에만 저장되며 사이트 코드·저장소에는 들어가지 않습니다. 공용 기기에서 사용했다면 아래 <strong>연결 해제</strong>로 삭제해 주세요. PIN은 관리자 화면 진입을 막는 잠금 장치이며, 같은 PIN으로 할인 코드 원문(data/admin-codes.json)을 암호화·복호화합니다. 토큰 자체를 암호화하지는 않습니다.</p>' +
       '<div class="admin-form-actions">' +
       '<button class="btn btn-small btn-outline" type="button" data-action="refresh">GitHub에서 새로고침</button>' +
       '<button class="btn btn-small btn-outline" type="button" data-action="disconnect">연결 해제</button>' +
@@ -992,6 +1484,8 @@
       var kind = admin.tab === 'geckos' ? 'gecko' : 'supply';
       if (admin.editing && admin.editing.kind === kind) content = itemFormHtml(kind);
       else content = itemListHtml(kind);
+    } else if (admin.tab === 'codes') {
+      content = codesTabHtml();
     } else if (admin.tab === 'config') {
       content = configTabHtml();
     } else {
@@ -1209,6 +1703,200 @@
   }
 
   /* ---------- actions ---------- */
+  function setCodeUnlockError(msg) {
+    admin.codeUnlockError = msg || '';
+    var el = byId('codeUnlockError');
+    if (el) { el.textContent = msg || ''; el.hidden = !msg; }
+  }
+
+  async function unlockCodeList() {
+    if (admin.codeBusy) return;
+    var pinEl = byId('codePinInput');
+    var pin2El = byId('codePinInput2');
+    var pin = pinEl ? String(pinEl.value || '').trim() : '';
+    if (!pin) { setCodeUnlockError('관리자 PIN을 입력해 주세요.'); return; }
+    var hasPin = !!(admin.cfg && admin.cfg.pinHash);
+    if (!hasPin) {
+      if (!/^\d{4,8}$/.test(pin)) { setCodeUnlockError('관리자 PIN은 숫자 4~8자리로 입력해 주세요.'); return; }
+      if (pin2El && pin !== String(pin2El.value || '').trim()) { setCodeUnlockError('PIN 확인이 일치하지 않습니다.'); return; }
+    } else {
+      var h = await hashPin(pin, admin.cfg.pinSalt || '');
+      if (h !== admin.cfg.pinHash) { setCodeUnlockError('PIN이 일치하지 않습니다.'); return; }
+    }
+    admin.codeBusy = true;
+    setCodeUnlockError('');
+    try {
+      if (!cryptoAvailable()) throw new Error('이 브라우저에서는 암호화 기능을 사용할 수 없습니다. 최신 브라우저로 열어 주세요.');
+      if (!hasPin) {
+        var salt = randomSalt();
+        var pinHash = await hashPin(pin, salt);
+        admin.cfg.pinHash = pinHash;
+        admin.cfg.pinSalt = salt;
+        saveCfg(admin.cfg);
+        try { sessionStorage.setItem(SESSION_UNLOCK_KEY, '1'); } catch (e) { /* ignore */ }
+      }
+      await initCodeCryptoFromPin(pin);
+      admin.codeBusy = false;
+      admin.codeNotice = { type: 'ok', text: hasPin ? '할인 코드 목록의 잠금을 해제했습니다.' : '관리자 PIN을 설정하고 할인 코드 목록을 열었습니다.' };
+      if (admin.editing && admin.editing.kind === 'gecko' && admin.tab !== 'codes') {
+        renderOrderCodeBody();
+        toast('할인 코드 목록 잠금을 해제했습니다. 이제 새 전용 코드를 저장할 수 있습니다.');
+      } else {
+        render();
+        toast('할인 코드 목록을 열었습니다.');
+      }
+    } catch (err) {
+      admin.codeBusy = false;
+      var msg = err && err.message ? err.message : '잠금을 해제하지 못했습니다.';
+      setCodeUnlockError(msg);
+    }
+  }
+
+  function copyCodeValue(kind, id) {
+    var code = '';
+    if (kind === 'gecko') {
+      geckoCodeEntries().forEach(function (e) { if (e.gecko.id === id) code = e.code; });
+    } else {
+      promoCodeEntries().forEach(function (e) { if (e.promo.id === id) code = e.code; });
+    }
+    if (!code) { toast('복사할 코드 원문이 없습니다. 새 코드를 재발급하면 원문이 기록됩니다.'); return; }
+    window.MacApp.copyText(code, '할인 코드 ' + code + ' 복사 완료');
+  }
+
+  async function deleteGeckoCode(id) {
+    if (admin.busy) return;
+    var g = findItem('gecko', id);
+    if (!g || !g.orderCodeHash) return;
+    if (!window.confirm('「' + g.name + '」 개체의 전용 주문 코드를 삭제할까요?\n\n삭제하면 이 개체의 주문 코드 잠금과 전용 코드 할인이 해제되어 누구나 바로 장바구니에 담고 주문할 수 있게 됩니다. (되돌릴 수 없습니다)')) return;
+    admin.busy = true;
+    admin.codeNotice = null;
+    var prev = { orderCodeHash: g.orderCodeHash, orderDiscountType: g.orderDiscountType, orderDiscountValue: g.orderDiscountValue, updatedAt: g.updatedAt };
+    try {
+      g.orderCodeHash = '';
+      g.orderDiscountType = 'none';
+      g.orderDiscountValue = 0;
+      g.updatedAt = nowIso();
+      await saveCatalog('Remove exclusive order code: ' + g.name);
+      var note = '';
+      try {
+        await saveAdminCodes('Remove exclusive order code record: ' + g.name);
+      } catch (err2) {
+        note = ' (암호화 목록 정리는 다음 저장 때 다시 시도됩니다: ' + (err2 && err2.message ? err2.message : '오류') + ')';
+      }
+      admin.busy = false;
+      admin.message = { type: 'ok', text: '「' + g.name + '」 전용 코드를 삭제했습니다. 이제 누구나 이 개체를 주문할 수 있습니다.' + note };
+      render();
+      toast('전용 코드 삭제 완료');
+    } catch (err) {
+      g.orderCodeHash = prev.orderCodeHash;
+      g.orderDiscountType = prev.orderDiscountType;
+      g.orderDiscountValue = prev.orderDiscountValue;
+      g.updatedAt = prev.updatedAt;
+      admin.busy = false;
+      admin.message = { type: 'err', text: '전용 코드를 삭제하지 못했습니다: ' + (err && err.message ? err.message : '오류') };
+      render();
+    }
+  }
+
+  async function deletePromoCode(id) {
+    if (admin.busy) return;
+    var list = (admin.config && admin.config.promoCodes) ? admin.config.promoCodes : [];
+    var target = null;
+    for (var i = 0; i < list.length; i++) { if (list[i].id === id) { target = list[i]; break; } }
+    if (!target) return;
+    if (!window.confirm('「' + target.code + '」 일반 할인 코드를 삭제할까요?\n\n삭제하면 고객이 이 코드를 입력할 수 없게 됩니다. (되돌릴 수 없습니다)')) return;
+    admin.busy = true;
+    admin.codeNotice = null;
+    var prevList = list.slice();
+    var prevPromo = admin.config.promo;
+    try {
+      admin.config.promoCodes = list.filter(function (p) { return p.id !== id; });
+      syncPrimaryPromo();
+      await saveConfig('Delete promo code: ' + target.code);
+      var note = '';
+      try {
+        await saveAdminCodes('Remove promo code record: ' + target.code);
+      } catch (err2) {
+        note = ' (암호화 목록 정리는 다음 저장 때 다시 시도됩니다: ' + (err2 && err2.message ? err2.message : '오류') + ')';
+      }
+      admin.busy = false;
+      admin.message = { type: 'ok', text: '일반 할인 코드 ' + target.code + '를 삭제했습니다.' + note };
+      render();
+      toast('할인 코드 삭제 완료');
+    } catch (err) {
+      admin.config.promoCodes = prevList;
+      admin.config.promo = prevPromo;
+      admin.busy = false;
+      admin.message = { type: 'err', text: '할인 코드를 삭제하지 못했습니다: ' + (err && err.message ? err.message : '오류') };
+      render();
+    }
+  }
+
+  function deleteCode(kind, id) {
+    if (kind === 'gecko') deleteGeckoCode(id);
+    else deletePromoCode(id);
+  }
+
+  async function addPromoCode() {
+    if (admin.busy || admin.codeBusy) return;
+    if (!admin.codeKey) { toast('관리자 PIN 잠금을 먼저 해제해 주세요.'); return; }
+    var errEl = byId('codeAddError');
+    function fail(msg) { if (errEl) { errEl.textContent = msg; errEl.hidden = false; } }
+    if (errEl) errEl.hidden = true;
+    var codeEl = byId('newPromoCode');
+    var typeEl = byId('newPromoType');
+    var valueEl = byId('newPromoValue');
+    var targetEl = byId('newPromoTarget');
+    var labelEl = byId('newPromoLabel');
+    var code = window.MacApp.normalizeCodeInput(codeEl ? codeEl.value : '');
+    var type = typeEl && typeEl.value === 'amount' ? 'amount' : 'rate';
+    var value = Number(valueEl ? valueEl.value : 0);
+    var target = targetEl ? targetEl.value : 'all';
+    var label = labelEl ? String(labelEl.value || '').trim() : '';
+    if (code.length < 3) { fail('할인 코드를 3자 이상 입력해 주세요.'); return; }
+    if (!/^[A-Z0-9_-]+$/.test(code)) { fail('할인 코드는 영문·숫자·하이픈(-)·밑줄(_)만 사용할 수 있습니다.'); return; }
+    var list = (admin.config && admin.config.promoCodes) ? admin.config.promoCodes : [];
+    for (var i = 0; i < list.length; i++) {
+      if (String(list[i].code).toUpperCase() === code) { fail('이미 등록된 할인 코드입니다: ' + code); return; }
+    }
+    if (type === 'rate') {
+      if (!(value > 0 && value <= 100)) { fail('할인율을 1~100 사이 값으로 입력해 주세요.'); return; }
+    } else if (!(value >= 1)) { fail('할인 금액을 1원 이상 입력해 주세요.'); return; }
+    if (['all', 'gecko', 'supply'].indexOf(target) < 0) target = 'all';
+    var id = 'pr_' + Date.now().toString(36) + randomChars(4).toLowerCase();
+    var promo = {
+      id: id,
+      code: code,
+      type: type,
+      rate: type === 'rate' ? Math.round(value) : 10,
+      amount: type === 'amount' ? Math.round(value) : 0,
+      target: target,
+      enabled: true,
+      label: label || '일반 할인 코드',
+      createdAt: nowIso()
+    };
+    var prevList = list.slice();
+    var prevPromo = admin.config.promo;
+    admin.config.promoCodes = list.concat([promo]);
+    syncPrimaryPromo();
+    admin.busy = true;
+    try {
+      await saveConfig('Add promo code: ' + code);
+      var note = '';
+      try { await saveAdminCodes('Record promo code: ' + code); }
+      catch (err2) { note = ' (암호화 목록 기록은 다음 저장 때 다시 시도됩니다: ' + (err2 && err2.message ? err2.message : '오류') + ')'; }
+      admin.busy = false;
+      admin.codeNotice = { type: 'ok', text: '할인 코드 ' + code + '를 추가했습니다. 고객 화면에 반영되기까지 보통 1분 정도 걸립니다.' + note };
+      render();
+      toast('할인 코드 추가 완료');
+    } catch (err) {
+      admin.config.promoCodes = prevList;
+      admin.config.promo = prevPromo;
+      admin.busy = false;
+      fail('할인 코드를 추가하지 못했습니다: ' + (err && err.message ? err.message : '오류'));
+    }
+  }
+
   async function handleSetupSubmit(form) {
     if (admin.busy) return;
     var repoRaw = (byId('setupRepo').value || '').trim();
@@ -1258,9 +1946,16 @@
     var prevCfg = admin.cfg;
     admin.cfg = cfg;
     try {
+      clearCodeSessionKey();
+      admin.codeError = '';
+      admin.codeUnlockError = '';
+      admin.codeNotice = null;
       await ghRequest('GET', '');
       await loadRemote();
       saveCfg(cfg);
+      if (pin) {
+        try { await initCodeCryptoFromPin(pin); } catch (e) { /* codes tab handles */ }
+      }
       admin.connected = true;
       try { sessionStorage.setItem(SESSION_UNLOCK_KEY, '1'); } catch (e) { /* ignore */ }
       admin.busy = false;
@@ -1300,7 +1995,12 @@
     admin.view = 'loading';
     render();
     try {
+      clearCodeSessionKey();
+      admin.codeError = '';
+      admin.codeUnlockError = '';
+      admin.codeNotice = null;
       await loadRemote();
+      try { await initCodeCryptoFromPin(pin); } catch (e) { admin.codeError = '할인 코드 목록 잠금을 해제하지 못했습니다: ' + (e && e.message ? e.message : '오류'); }
       admin.connected = true;
       admin.view = 'dash';
       render();
@@ -1400,6 +2100,10 @@
         orderDiscountType = ocTypeRaw;
         orderDiscountValue = Math.round(ocVal);
       }
+      if (orderCodeHash && admin.formOrderCode && admin.formOrderCode.plain && (!admin.codeKey || admin.codeError)) {
+        showItemError('새 전용 코드 원문을 암호화 저장하려면 관리자 PIN 잠금을 먼저 해제해 주세요. 위 [전용 주문 코드] 영역에서 PIN을 설정하거나 입력할 수 있습니다.');
+        return;
+      }
     } else {
       if (SUPPLY_STATUS.indexOf(status) < 0) status = '판매중';
     }
@@ -1474,12 +2178,30 @@
       var label = kind === 'gecko' ? '분양 개체' : '용품';
       await saveCatalog((isNew ? 'Add ' : 'Update ') + (kind === 'gecko' ? 'gecko' : 'supply') + ': ' + name);
 
+      var codeNote = '';
+      if (kind === 'gecko') {
+        var savedGecko = findItem('gecko', id);
+        if (savedGecko) {
+          var plainSaved = (admin.formOrderCode && admin.formOrderCode.plain) ? window.MacApp.normalizeCodeInput(admin.formOrderCode.plain) : '';
+          var plainMatches = !!(plainSaved && savedGecko.orderCodeHash && window.MacApp.orderCodeHashFor(id, plainSaved) === savedGecko.orderCodeHash);
+          var recChanged = rememberGeckoCode(savedGecko, plainMatches ? plainSaved : '');
+          if (admin.codeKey && !admin.codeError) {
+            if (recChanged || plainMatches) {
+              try { await saveAdminCodes('Update encrypted code list: ' + name); }
+              catch (err2) { codeNote = ' (할인 코드 암호화 목록 저장 실패: ' + (err2 && err2.message ? err2.message : '오류') + ' — [할인 코드] 탭에서 다시 저장하면 정리됩니다.)'; }
+            }
+          } else if (plainMatches) {
+            codeNote = ' (관리자 PIN 잠금이 풀려 있지 않아 새 코드 원문이 암호화 목록에 저장되지 않았습니다. [할인 코드] 탭에서 PIN을 입력한 뒤 코드를 다시 저장해 주세요.)';
+          }
+        }
+      }
+
       admin.busy = false;
       admin.editing = null;
       resetFormImages();
       admin.message = {
         type: 'ok',
-        text: '「' + name + '」 ' + label + ' ' + (isNew ? '등록' : '수정') + ' 완료. 사이트에 반영되기까지 보통 1분 정도 걸립니다.'
+        text: '「' + name + '」 ' + label + ' ' + (isNew ? '등록' : '수정') + ' 완료. 사이트에 반영되기까지 보통 1분 정도 걸립니다.' + codeNote
       };
       render();
       toast((isNew ? '등록' : '수정') + ' 완료');
@@ -1600,14 +2322,6 @@
     var pickupNote = (byId('cfgPickup').value || '').trim();
     var methodsRaw = (byId('cfgMethods').value || '').trim();
     var methods = methodsRaw.split(',').map(function (s) { return s.trim(); }).filter(Boolean);
-    var promoCode = (byId('cfgPromoCode').value || '').trim().toUpperCase();
-    var promoType = byId('cfgPromoType') ? byId('cfgPromoType').value : 'rate';
-    if (promoType !== 'amount') promoType = 'rate';
-    var promoRate = byId('cfgPromoRate') ? Number(byId('cfgPromoRate').value) : 0;
-    var promoAmount = byId('cfgPromoAmount') ? Number(byId('cfgPromoAmount').value) : 0;
-    var promoTarget = byId('cfgPromoTarget').value;
-    var promoLabel = (byId('cfgPromoLabel').value || '').trim();
-    var promoEnabled = byId('cfgPromoEnabled').checked;
     var supplyFee = Number(byId('cfgSupplyFee').value);
     var supplyFree = Number(byId('cfgSupplyFree').value);
 
@@ -1620,13 +2334,6 @@
     if (!bankName || !accountNumber || !accountHolder) { fail('은행·계좌번호·예금주를 모두 입력해 주세요.'); return; }
     if (!notice) { fail('입금자명 안내 문구를 입력해 주세요.'); return; }
     if (methods.length === 0) { fail('수령 방법을 하나 이상 입력해 주세요.'); return; }
-    if (!promoCode) { fail('할인 코드를 입력하거나, 사용하지 않으려면 [할인 코드 사용]을 해제해 주세요.'); return; }
-    if (promoType === 'rate') {
-      if (!(promoRate > 0 && promoRate <= 100)) { fail('할인율을 1~100 사이 값으로 입력해 주세요.'); return; }
-    } else {
-      if (!(promoAmount >= 1)) { fail('할인 금액을 1원 이상 입력해 주세요.'); return; }
-    }
-    if (['all', 'gecko', 'supply'].indexOf(promoTarget) < 0) { fail('할인 대상을 선택해 주세요.'); return; }
     if (!(supplyFee >= 0)) { fail('용품 기본 배송료를 0원 이상으로 입력해 주세요.'); return; }
     if (!(supplyFree >= 0)) { fail('용품 무료배송 기준을 0원 이상으로 입력해 주세요.'); return; }
 
@@ -1638,16 +2345,7 @@
     newConfig.orderNotice = notice;
     newConfig.pickupNote = pickupNote;
     newConfig.deliveryMethods = methods;
-    var keepRate = (admin.config && admin.config.promo && admin.config.promo.rate > 0) ? admin.config.promo.rate : 10;
-    newConfig.promo = {
-      code: promoCode,
-      type: promoType,
-      rate: promoType === 'rate' ? Math.round(promoRate) : keepRate,
-      amount: promoType === 'amount' ? Math.round(promoAmount) : 0,
-      target: promoTarget,
-      enabled: promoEnabled,
-      label: promoLabel || '톡방 멤버 할인'
-    };
+    /* 할인 코드(promoCodes·promo)는 [할인 코드] 탭에서 관리하므로 설정 저장 시 건드리지 않는다 */
     newConfig.shipping = {
       suppliesBaseFee: Math.round(supplyFee),
       suppliesFreeThreshold: Math.round(supplyFree)
@@ -1703,7 +2401,13 @@
     admin.connected = false;
     admin.catalog = { version: 1, updatedAt: '', geckos: [], supplies: [] };
     admin.config = null;
-    admin.shas = { catalog: null, config: null };
+    admin.shas = { catalog: null, config: null, adminCodes: null };
+    admin.codeFile = null;
+    admin.codeError = '';
+    admin.codeUnlockError = '';
+    admin.codeNotice = null;
+    admin.codeBusy = false;
+    clearCodeSessionKey();
     admin.editing = null;
     resetFormImages();
     admin.message = null;
@@ -1732,7 +2436,43 @@
         admin.editing = null;
         resetFormImages();
         admin.message = null;
+        admin.codeNotice = null;
+        admin.codeUnlockError = '';
         render();
+        return;
+      }
+      if (action === 'go-codes') {
+        admin.tab = 'codes';
+        admin.editing = null;
+        resetFormImages();
+        admin.message = null;
+        admin.codeNotice = null;
+        admin.codeUnlockError = '';
+        render();
+        return;
+      }
+      if (action === 'unlock-codes') {
+        unlockCodeList();
+        return;
+      }
+      if (action === 'lock-codes') {
+        clearCodeSessionKey();
+        admin.codeUnlockError = '';
+        admin.codeNotice = { type: 'ok', text: '할인 코드 목록을 잠갔습니다. 다시 보려면 관리자 PIN을 입력해 주세요.' };
+        render();
+        toast('할인 코드 목록을 잠갔습니다.');
+        return;
+      }
+      if (action === 'copy-code') {
+        copyCodeValue(el.getAttribute('data-kind') === 'gecko' ? 'gecko' : 'promo', el.getAttribute('data-id') || '');
+        return;
+      }
+      if (action === 'delete-code') {
+        deleteCode(el.getAttribute('data-kind') === 'gecko' ? 'gecko' : 'promo', el.getAttribute('data-id') || '');
+        return;
+      }
+      if (action === 'add-promo-code') {
+        addPromoCode();
         return;
       }
       if (action === 'refresh') {
@@ -1871,15 +2611,15 @@
         return;
       }
       if (action === 'gen-promocode') {
-        var promoInput = byId('cfgPromoCode');
+        var promoInput = byId('newPromoCode');
         if (promoInput) {
           promoInput.value = generatePromoCode();
-          toast('할인 코드를 생성했습니다. [설정 저장]을 눌러 반영해 주세요.');
+          toast('할인 코드를 생성했습니다. 할인 방식·값을 입력하고 [+ 일반 할인 코드 추가]를 눌러 주세요.');
         }
         return;
       }
       if (action === 'copy-promocode') {
-        var promoCopyInput = byId('cfgPromoCode');
+        var promoCopyInput = byId('newPromoCode');
         if (promoCopyInput && promoCopyInput.value) {
           window.MacApp.copyText(promoCopyInput.value.trim().toUpperCase(), '할인 코드가 복사되었습니다.');
         } else {
@@ -1933,6 +2673,16 @@
           if (isRate) ocInput.setAttribute('max', '100'); else ocInput.removeAttribute('max');
         }
       }
+      if (target && target.id === 'newPromoType') {
+        var newPromoValueLabel = byId('newPromoValueLabel');
+        var newPromoValue = byId('newPromoValue');
+        var newIsRate = target.value !== 'amount';
+        if (newPromoValueLabel) newPromoValueLabel.textContent = newIsRate ? '할인율 (%)' : '할인 금액 (원)';
+        if (newPromoValue) {
+          newPromoValue.placeholder = newIsRate ? '예: 10' : '예: 5000';
+          if (newIsRate) newPromoValue.setAttribute('max', '100'); else newPromoValue.removeAttribute('max');
+        }
+      }
       if (target && target.id === 'cfgPromoType') {
         var rateField = byId('cfgPromoRateField');
         var amountField = byId('cfgPromoAmountField');
@@ -1949,6 +2699,10 @@
       if (ev.key === 'Enter' && ev.target && ev.target.id === 'ocManualInput') {
         ev.preventDefault();
         applyManualOrderCode();
+      }
+      if (ev.key === 'Enter' && ev.target && (ev.target.id === 'codePinInput' || ev.target.id === 'codePinInput2')) {
+        ev.preventDefault();
+        unlockCodeList();
       }
     });
   }
@@ -2003,7 +2757,15 @@
       admin.cfg = { owner: 'macalidonia', repo: 'macalidonia.github.io', branch: 'main', token: 'test-token-not-used', pinHash: null, pinSalt: null };
       admin.catalog = window.MacApp.normalizeCatalog(catalogRaw);
       admin.config = window.MacApp.normalizeConfig(configRaw);
-      admin.shas = { catalog: 'test-sha', config: 'test-sha' };
+      admin.shas = { catalog: 'test-sha', config: 'test-sha', adminCodes: null };
+      admin.codeFile = null;
+      admin.codeKey = null;
+      admin.codeCrypto = null;
+      admin.codeRecords = null;
+      admin.codeError = '';
+      admin.codeUnlockError = '';
+      admin.codeNotice = null;
+      admin.codeBusy = false;
       admin.connected = true;
       admin.busy = false;
       admin.editing = null;
@@ -2018,6 +2780,60 @@
         tab: admin.tab,
         editing: admin.editing,
         formOrderCode: admin.formOrderCode
+      };
+    },
+    /* 검증용: PIN 기반 암호화 목록·복호화·삭제 흐름을 실제 GitHub에 쓰지 않고 확인한다 */
+    __setCodeTestState: async function (opts) {
+      opts = opts || {};
+      var pin = opts.pin || '1234';
+      admin.cfg = { owner: 'macalidonia', repo: 'macalidonia.github.io', branch: 'main', token: 'test-token-not-used', pinHash: null, pinSalt: null };
+      admin.catalog = window.MacApp.normalizeCatalog(opts.catalog || { geckos: [], supplies: [] });
+      admin.config = window.MacApp.normalizeConfig(opts.config || {});
+      admin.shas = { catalog: 'test-cat-sha', config: 'test-cfg-sha', adminCodes: opts.codeFile ? 'test-codes-sha' : null };
+      admin.codeFile = opts.codeFile || null;
+      admin.codeKey = null;
+      admin.codeCrypto = null;
+      admin.codeRecords = null;
+      admin.codeError = '';
+      admin.codeUnlockError = '';
+      admin.codeNotice = null;
+      admin.codeBusy = false;
+      admin.connected = true;
+      admin.busy = false;
+      admin.editing = null;
+      admin.message = null;
+      admin.formOrderCode = { hash: '', plain: '' };
+      admin.view = 'dash';
+      admin.tab = opts.tab || 'codes';
+      if (opts.pinHash) {
+        admin.cfg.pinSalt = opts.pinSalt || 'testsalt';
+        admin.cfg.pinHash = await hashPin(pin, admin.cfg.pinSalt);
+      }
+      if (opts.records) {
+        var testSalt = (opts.codeFile && opts.codeFile.salt) ? String(opts.codeFile.salt) : randomB64(16);
+        var testIter = (opts.codeFile && Number(opts.codeFile.iterations) > 10000) ? Math.round(Number(opts.codeFile.iterations)) : CODE_KDF_ITERATIONS;
+        var fkey = await deriveCodeCryptoKey(pin, testSalt, testIter);
+        admin.codeFile = await encryptCodeFile(opts.records, fkey, testSalt, testIter);
+        admin.shas.adminCodes = 'test-codes-sha';
+      }
+      if (opts.unlock) {
+        if (!admin.cfg.pinHash) {
+          admin.cfg.pinSalt = randomSalt();
+          admin.cfg.pinHash = await hashPin(pin, admin.cfg.pinSalt);
+        }
+        try { await initCodeCryptoFromPin(pin); } catch (e) { admin.codeError = String(e && e.message ? e.message : e); }
+      }
+      render();
+    },
+    __codeStateForTest: function () {
+      return {
+        hasKey: !!admin.codeKey,
+        codeError: admin.codeError,
+        codeRecords: admin.codeRecords,
+        codeFile: admin.codeFile,
+        catalog: admin.catalog,
+        config: admin.config,
+        tab: admin.tab
       };
     }
   };
