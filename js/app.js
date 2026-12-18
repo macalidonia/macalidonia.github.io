@@ -884,13 +884,17 @@
     var supplyTotal = 0;
     var geckoCount = 0;
     var itemDiscountTotal = 0;
+    var promoBaseGecko = 0;
+    var promoBaseSupply = 0;
     lines.forEach(function (l) {
       if (!l.available) return;
       if (l.kind === 'gecko') {
         geckoTotal += l.lineTotal;
         geckoCount += 1;
+        if (!(toNumber(l.itemDiscount) > 0)) promoBaseGecko += l.lineTotal;
       } else {
         supplyTotal += l.lineTotal;
+        promoBaseSupply += l.lineTotal;
       }
       itemDiscountTotal += toNumber(l.itemDiscount);
     });
@@ -900,6 +904,9 @@
       goodsTotal: geckoTotal + supplyTotal,
       geckoCount: geckoCount,
       itemDiscountTotal: itemDiscountTotal,
+      promoBaseGecko: promoBaseGecko,
+      promoBaseSupply: promoBaseSupply,
+      promoBaseTotal: promoBaseGecko + promoBaseSupply,
       hasGecko: geckoCount > 0,
       hasSupply: supplyTotal > 0
     };
@@ -914,11 +921,11 @@
     var base = 0;
     var targetLabel = promoTargetLabel(promo);
     if (promo.target === 'gecko') {
-      base = Math.max(0, totals.geckoTotal - totals.itemDiscountTotal);
+      base = totals.promoBaseGecko;
     } else if (promo.target === 'supply') {
-      base = totals.supplyTotal;
+      base = totals.promoBaseSupply;
     } else {
-      base = Math.max(0, totals.goodsTotal - totals.itemDiscountTotal);
+      base = totals.promoBaseTotal;
     }
     var amount = 0;
     if (promo.type === 'amount') {
