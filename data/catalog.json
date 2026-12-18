@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updatedAt": "2026-12-18T03:14:15.302Z",
+  "updatedAt": "2026-12-18T03:15:45.604Z",
   "geckos": [
     {
       "id": "gmxsdrqjsuvl9",
@@ -14,7 +14,7 @@
       "sireImage": "",
       "damImage": "",
       "status": "분양완료",
-      "price": 800000,
+      "price": 80000,
       "images": [
         "images/gmxsdrqjsuvl9-1797563641485-0.jpg",
         "images/gmxsdrqjsuvl9-1797563643710-1.jpg"
@@ -22,7 +22,7 @@
       "options": [],
       "description": "",
       "createdAt": "2026-12-18T03:14:05.627Z",
-      "updatedAt": "2026-12-18T03:14:15.302Z"
+      "updatedAt": "2026-12-18T03:15:45.604Z"
     },
     {
       "id": "gmxrm2d1jpdip",
