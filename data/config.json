@@ -23,17 +23,18 @@
     "enabled": true,
     "label": "톡방 멤버 할인"
   },
-  "shipping": {
-    "suppliesBaseFee": 3000,
-    "suppliesFreeThreshold": 50000
-  },
   "morphCategories": [
     "논릴리",
     "텐저린",
     "노멀",
     "드리피",
     "화이트스팟",
-    "화이트크라운"
+    "화이트크라운",
+    "테스트"
   ],
-  "updatedAt": "2026-12-18T02:40:00.000Z"
+  "shipping": {
+    "suppliesBaseFee": 3000,
+    "suppliesFreeThreshold": 50000
+  },
+  "updatedAt": "2026-12-18T02:43:45.656Z"
 }
