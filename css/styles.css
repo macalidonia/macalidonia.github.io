@@ -3331,3 +3331,325 @@ button.detail-gallery-main {
     width: 100%;
   }
 }
+
+/* =========================================================
+   개체 전용 주문 코드 · 할인 표시 (2026-12-19)
+   ========================================================= */
+.price-orig {
+  text-decoration: line-through;
+  color: var(--charcoal-55);
+  font-weight: 500;
+}
+
+.price-now {
+  color: var(--forest);
+  font-weight: 700;
+}
+
+.discount-badge {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--amber);
+  color: var(--charcoal);
+  font-size: 0.72rem;
+  font-weight: 800;
+  line-height: 1.4;
+  letter-spacing: 0;
+  vertical-align: middle;
+  white-space: nowrap;
+}
+
+.discount-pct {
+  display: inline-block;
+  margin-left: 4px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--amber-16);
+  color: var(--charcoal);
+  font-size: 0.7rem;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.total-price-wrap {
+  display: inline-flex;
+  align-items: baseline;
+  justify-content: flex-end;
+  gap: 6px;
+  flex-wrap: wrap;
+  white-space: nowrap;
+}
+
+/* 카드 */
+.card-code-note {
+  margin: 3px 0 0;
+  font-size: 0.72rem;
+  font-weight: 700;
+  color: var(--charcoal);
+  line-height: 1.4;
+}
+
+/* 상세 */
+.detail-price-wrap {
+  margin-top: 4px;
+}
+
+.detail-price-wrap .detail-price {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  margin-top: 0;
+  font-size: 1.22rem;
+}
+
+.detail-price-wrap .detail-price .price-orig {
+  font-size: 0.95rem;
+}
+
+.detail-price-wrap .detail-price .price-now {
+  font-size: 1.32rem;
+}
+
+.price-off-badge {
+  display: inline-block;
+  padding: 2px 9px;
+  border-radius: 999px;
+  background: var(--amber);
+  color: var(--charcoal);
+  font-size: 0.76rem;
+  font-weight: 800;
+  line-height: 1.5;
+  white-space: nowrap;
+}
+
+.detail-price-note {
+  margin: 4px 0 0;
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--amber);
+}
+
+.detail-code-box {
+  margin: 12px 0 0;
+  padding: 12px 13px;
+  border-radius: var(--radius-sm);
+  border: 1px dashed var(--amber);
+  background: var(--amber-10);
+}
+
+.detail-code-box.is-unlocked {
+  border-style: solid;
+  border-color: var(--forest-24);
+  background: var(--forest-04);
+}
+
+.detail-code-title {
+  margin: 0;
+  font-size: 0.86rem;
+  font-weight: 800;
+  color: var(--charcoal);
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.detail-code-desc {
+  margin: 4px 0 8px;
+  font-size: 0.8rem;
+  line-height: 1.5;
+  color: var(--charcoal-68);
+}
+
+.detail-code-box.is-unlocked .detail-code-desc {
+  margin-bottom: 0;
+}
+
+.detail-code-pill {
+  display: inline-block;
+  padding: 2px 9px;
+  border-radius: 999px;
+  background: var(--forest);
+  color: var(--ivory);
+  font-size: 0.76rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  word-break: break-all;
+}
+
+.detail-code-row {
+  align-items: stretch;
+}
+
+.detail-code-row .text-input {
+  flex: 1 1 150px;
+  min-width: 0;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+/* 장바구니 */
+.cart-item-off {
+  display: inline-block;
+  font-size: 0.76rem;
+  font-weight: 700;
+  color: var(--amber);
+  white-space: nowrap;
+}
+
+.cart-item-price .price-orig {
+  font-size: 0.84rem;
+}
+
+.cart-item-opts.is-warn {
+  color: #B4472F;
+  font-weight: 600;
+}
+
+.cart-discount-summary {
+  margin: 8px 0 0;
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--charcoal-68);
+}
+
+/* 주문서 최종 금액 */
+.fee-row.is-total.is-discounted {
+  flex-wrap: wrap;
+  gap: 4px 10px;
+}
+
+.fee-row.is-total.is-discounted .price-orig {
+  font-size: 0.86rem;
+}
+
+.fee-total-note {
+  margin: 4px 0 0;
+  font-size: 0.76rem;
+  line-height: 1.5;
+  color: var(--charcoal-68);
+  text-align: right;
+}
+
+/* 관리자 #admin — 전용 주문 코드 설정 */
+.oc-box {
+  padding: 12px;
+  border-radius: 12px;
+  border: 1px solid var(--forest-14);
+  background: var(--forest-04);
+}
+
+.oc-status-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+}
+
+.oc-badge {
+  display: inline-block;
+  padding: 3px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--forest-24);
+  background: var(--ivory);
+  color: var(--charcoal-68);
+  font-size: 0.74rem;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.oc-badge.is-set {
+  border-color: var(--forest);
+  background: var(--forest);
+  color: var(--ivory);
+}
+
+.oc-plain-box {
+  margin-top: 10px;
+  padding: 10px 11px;
+  border-radius: 10px;
+  border: 1px solid var(--amber);
+  background: var(--amber-10);
+}
+
+.oc-plain-label {
+  margin: 0 0 6px;
+  font-size: 0.76rem;
+  font-weight: 700;
+  color: var(--charcoal);
+}
+
+.oc-plain-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.oc-plain-row code {
+  flex: 1 1 160px;
+  min-width: 0;
+  padding: 7px 10px;
+  border-radius: 8px;
+  background: var(--ivory);
+  border: 1px solid var(--forest-14);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.95rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  color: var(--charcoal);
+  word-break: break-all;
+  text-align: center;
+  user-select: all;
+}
+
+.oc-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 9px;
+}
+
+.oc-manual-row {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  flex-wrap: wrap;
+  margin-top: 8px;
+}
+
+.oc-manual-row .text-input {
+  flex: 1 1 170px;
+  min-width: 0;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.admin-card .promo-row {
+  flex-wrap: wrap;
+}
+
+.admin-card .promo-row .text-input {
+  flex: 1 1 150px;
+  min-width: 0;
+}
+
+.admin-pill.admin-pill-code {
+  background: var(--forest-08);
+  color: var(--forest);
+  border: 1px solid var(--forest-24);
+}
+
+@media (max-width: 639px) {
+  .oc-manual-row .btn-tiny,
+  .oc-actions .btn-tiny {
+    flex: 1 1 auto;
+  }
+
+  .fee-total-note {
+    text-align: left;
+  }
+}

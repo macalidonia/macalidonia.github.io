@@ -9,6 +9,8 @@
 
   var CART_KEY = 'macalidonia_cart_v1';
   var PROMO_KEY = 'macalidonia_promo_v1';
+  var ITEM_CODE_KEY = 'macalidonia_item_codes_v1';
+  var ORDER_CODE_SALT = 'macalidonia-order-code-v1|';
 
   var DEFAULT_CONFIG = {
     brandNameKo: '마칼리도니아',
@@ -27,7 +29,9 @@
     pickupNote: '직접 수령 장소·시간은 입금 확인 후 오픈채팅으로 안내드립니다.',
     promo: {
       code: '',
+      type: 'rate',
       rate: 10,
+      amount: 0,
       target: 'all',
       enabled: true,
       label: '톡방 멤버 할인'
@@ -57,6 +61,7 @@
     shipping: null,
     shippingError: null,
     promo: { code: '', valid: false },
+    itemCodes: {},
     checkout: {
       carrier: 'direct',
       dodosiDest: '',
@@ -90,6 +95,75 @@
   function formatPrice(value) {
     var n = Math.round(toNumber(value));
     return n.toLocaleString('ko-KR') + '원';
+  }
+
+  /* ---------- SHA-256 (동기 순수 JS · 전용 주문 코드 해시용) ---------- */
+  var SHA256_K = [
+    0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
+    0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
+    0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
+    0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
+    0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
+    0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+    0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+    0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2
+  ];
+
+  function utf8Bytes(str) {
+    var out = [];
+    for (var i = 0; i < str.length; i++) {
+      var code = str.charCodeAt(i);
+      if (code < 0x80) out.push(code);
+      else if (code < 0x800) { out.push(0xc0 | (code >> 6), 0x80 | (code & 0x3f)); }
+      else if (code >= 0xd800 && code <= 0xdbff && i + 1 < str.length) {
+        var next = str.charCodeAt(++i);
+        var cp = 0x10000 + (((code & 0x3ff) << 10) | (next & 0x3ff));
+        out.push(0xf0 | (cp >> 18), 0x80 | ((cp >> 12) & 0x3f), 0x80 | ((cp >> 6) & 0x3f), 0x80 | (cp & 0x3f));
+      } else {
+        out.push(0xe0 | (code >> 12), 0x80 | ((code >> 6) & 0x3f), 0x80 | (code & 0x3f));
+      }
+    }
+    return out;
+  }
+
+  function sha256Hex(input) {
+    var bytes = utf8Bytes(String(input == null ? '' : input));
+    var bitLen = bytes.length * 8;
+    bytes.push(0x80);
+    while (bytes.length % 64 !== 56) bytes.push(0);
+    var hi = Math.floor(bitLen / 0x100000000);
+    var lo = bitLen >>> 0;
+    bytes.push((hi >>> 24) & 255, (hi >>> 16) & 255, (hi >>> 8) & 255, hi & 255);
+    bytes.push((lo >>> 24) & 255, (lo >>> 16) & 255, (lo >>> 8) & 255, lo & 255);
+    var h0 = 0x6a09e667, h1 = 0xbb67ae85, h2 = 0x3c6ef372, h3 = 0xa54ff53a,
+        h4 = 0x510e527f, h5 = 0x9b05688c, h6 = 0x1f83d9ab, h7 = 0x5be0cd19;
+    var w = new Array(64);
+    for (var off = 0; off < bytes.length; off += 64) {
+      for (var i = 0; i < 16; i++) {
+        w[i] = ((bytes[off + i * 4] << 24) | (bytes[off + i * 4 + 1] << 16) | (bytes[off + i * 4 + 2] << 8) | bytes[off + i * 4 + 3]) | 0;
+      }
+      for (var j = 16; j < 64; j++) {
+        var x = w[j - 15], y = w[j - 2];
+        var s0 = ((x >>> 7) | (x << 25)) ^ ((x >>> 18) | (x << 14)) ^ (x >>> 3);
+        var s1 = ((y >>> 17) | (y << 15)) ^ ((y >>> 19) | (y << 13)) ^ (y >>> 10);
+        w[j] = (w[j - 16] + s0 + w[j - 7] + s1) | 0;
+      }
+      var a = h0, b = h1, c = h2, d = h3, e = h4, f = h5, g = h6, h = h7;
+      for (var t = 0; t < 64; t++) {
+        var S1 = ((e >>> 6) | (e << 26)) ^ ((e >>> 11) | (e << 21)) ^ ((e >>> 25) | (e << 7));
+        var ch = (e & f) ^ (~e & g);
+        var t1 = (h + S1 + ch + SHA256_K[t] + w[t]) | 0;
+        var S0 = ((a >>> 2) | (a << 30)) ^ ((a >>> 13) | (a << 19)) ^ ((a >>> 22) | (a << 10));
+        var maj = (a & b) ^ (a & c) ^ (b & c);
+        var t2 = (S0 + maj) | 0;
+        h = g; g = f; f = e; e = (d + t1) | 0; d = c; c = b; b = a; a = (t1 + t2) | 0;
+      }
+      h0 = (h0 + a) | 0; h1 = (h1 + b) | 0; h2 = (h2 + c) | 0; h3 = (h3 + d) | 0;
+      h4 = (h4 + e) | 0; h5 = (h5 + f) | 0; h6 = (h6 + g) | 0; h7 = (h7 + h) | 0;
+    }
+    return [h0, h1, h2, h3, h4, h5, h6, h7].map(function (v) {
+      return ('00000000' + (v >>> 0).toString(16)).slice(-8);
+    }).join('');
   }
 
   function formatDate(value) {
@@ -181,11 +255,29 @@
     return deriveMorphCategories(gecko && gecko.morph, categories || []);
   }
 
+  function normalizeOrderCodeHash(value) {
+    var s = String(value || '').trim().toLowerCase();
+    return /^[0-9a-f]{64}$/.test(s) ? s : '';
+  }
+
+  function normalizeCodeInput(code) {
+    return String(code == null ? '' : code).replace(/\s+/g, '').toUpperCase();
+  }
+
+  function orderCodeHashFor(itemId, code) {
+    return sha256Hex(ORDER_CODE_SALT + String(itemId) + '|' + normalizeCodeInput(code));
+  }
+
   function normalizeItem(kind, raw) {
     var item = raw && typeof raw === 'object' ? raw : {};
     var images = Array.isArray(item.images)
       ? item.images.map(function (p) { return safeUrl(p); }).filter(Boolean)
       : [];
+    var orderCodeHash = kind === 'gecko' ? normalizeOrderCodeHash(item.orderCodeHash) : '';
+    var orderDiscountType = ['none', 'amount', 'rate'].indexOf(item.orderDiscountType) >= 0 ? item.orderDiscountType : 'none';
+    if (!orderCodeHash) orderDiscountType = 'none';
+    var orderDiscountValue = orderDiscountType === 'none' ? 0 : Math.max(0, Math.round(toNumber(item.orderDiscountValue)));
+    if (orderDiscountType === 'rate' && orderDiscountValue > 100) orderDiscountValue = 100;
     var normalized = {
       id: String(item.id || ''),
       name: String(item.name || '').trim(),
@@ -203,6 +295,9 @@
       status: String(item.status || (kind === 'gecko' ? '분양중' : '판매중')),
       pinned: kind === 'gecko' ? item.pinned === true : false,
       price: toNumber(item.price),
+      orderCodeHash: orderCodeHash,
+      orderDiscountType: orderDiscountType,
+      orderDiscountValue: orderDiscountValue,
       images: images,
       options: normalizeOptions(item.options),
       description: String(item.description || '').trim(),
@@ -260,12 +355,17 @@
     var p = raw && typeof raw === 'object' ? raw : {};
     var target = String(p.target || DEFAULT_CONFIG.promo.target);
     if (['all', 'gecko', 'supply'].indexOf(target) < 0) target = 'all';
+    var type = p.type === 'amount' ? 'amount' : 'rate';
     var rate = toNumber(p.rate);
     if (!(rate > 0)) rate = DEFAULT_CONFIG.promo.rate;
     if (rate > 100) rate = 100;
+    var amount = Math.round(toNumber(p.amount));
+    if (!(amount > 0)) amount = 0;
     return {
       code: String(p.code || DEFAULT_CONFIG.promo.code).trim().toUpperCase(),
+      type: type,
       rate: rate,
+      amount: amount,
       target: target,
       enabled: p.enabled !== false,
       label: String(p.label || DEFAULT_CONFIG.promo.label).trim() || DEFAULT_CONFIG.promo.label
@@ -456,7 +556,8 @@
       return {
         key: cartLine.key, kind: cartLine.kind, id: cartLine.id, qty: cartLine.qty,
         name: '(삭제된 상품)', image: '', unitPrice: 0, lineTotal: 0,
-        optionList: [], optionsText: '', available: false
+        optionList: [], optionsText: '', available: false,
+        locked: false, itemDiscount: 0, code: '', originalTotal: 0, payableTotal: 0
       };
     }
     var optionList = [];
@@ -476,6 +577,9 @@
     });
     var unitPrice = toNumber(item.price) + deltas;
     var qty = cartLine.kind === 'gecko' ? 1 : Math.max(1, Math.floor(toNumber(cartLine.qty)) || 1);
+    var locked = cartLine.kind === 'gecko' && isItemCodeLocked(item) && !isItemUnlocked(item);
+    var itemDiscount = (cartLine.kind === 'gecko' && !locked) ? itemDiscountFor(item, unitPrice) : 0;
+    var lineTotal = unitPrice * qty;
     return {
       key: cartLine.key,
       kind: cartLine.kind,
@@ -486,10 +590,15 @@
       morph: item.morph,
       image: item.images && item.images.length ? item.images[0] : '',
       unitPrice: unitPrice,
-      lineTotal: unitPrice * qty,
+      lineTotal: lineTotal,
+      originalTotal: lineTotal,
+      itemDiscount: itemDiscount,
+      payableTotal: Math.max(0, lineTotal - itemDiscount),
+      code: (cartLine.kind === 'gecko' && state.itemCodes && state.itemCodes[item.id]) ? state.itemCodes[item.id].code : '',
+      locked: locked,
       optionList: optionList,
       optionsText: texts.join(' / '),
-      available: isPurchasable(cartLine.kind, item)
+      available: isPurchasable(cartLine.kind, item) && !locked
     };
   }
 
@@ -513,6 +622,7 @@
   function addToCart(kind, id, selections, qty) {
     var item = getItem(kind, id);
     if (!item || !isPurchasable(kind, item)) return false;
+    if (kind === 'gecko' && isItemCodeLocked(item) && !isItemUnlocked(item)) { toast('전용 주문 코드를 먼저 입력해 주세요.'); return false; }
     var key = buildCartKey(kind, id, selections);
     if (kind === 'gecko') {
       for (var i = 0; i < state.cart.length; i++) {
@@ -608,6 +718,147 @@
     savePromo();
   }
 
+  function promoSummaryText(promo) {
+    var p = promo || DEFAULT_CONFIG.promo;
+    if (p.type === 'amount') return formatPrice(p.amount) + ' 할인';
+    return toNumber(p.rate) + '% 할인';
+  }
+
+  function promoTargetLabel(promo) {
+    var p = promo || DEFAULT_CONFIG.promo;
+    if (p.target === 'gecko') return '분양 개체';
+    if (p.target === 'supply') return '용품';
+    return '분양·용품 전체';
+  }
+
+  /* ---------- 개체 전용 주문 코드 (해시 검증) ---------- */
+  function loadItemCodes() {
+    try {
+      var raw = localStorage.getItem(ITEM_CODE_KEY);
+      var parsed = raw ? JSON.parse(raw) : null;
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) parsed = {};
+      var out = {};
+      Object.keys(parsed).forEach(function (id) {
+        var rec = parsed[id];
+        if (rec && typeof rec.code === 'string' && rec.code) out[id] = { code: rec.code };
+      });
+      state.itemCodes = out;
+    } catch (e) {
+      state.itemCodes = {};
+    }
+  }
+
+  function saveItemCodes() {
+    try {
+      if (state.itemCodes && Object.keys(state.itemCodes).length) {
+        localStorage.setItem(ITEM_CODE_KEY, JSON.stringify(state.itemCodes));
+      } else {
+        localStorage.removeItem(ITEM_CODE_KEY);
+      }
+    } catch (e) {
+      /* ignore */
+    }
+  }
+
+  function isItemCodeLocked(item) {
+    return !!(item && item.orderCodeHash);
+  }
+
+  function isItemUnlocked(item) {
+    if (!isItemCodeLocked(item)) return true;
+    var rec = state.itemCodes ? state.itemCodes[item.id] : null;
+    if (!rec || !rec.code) return false;
+    return orderCodeHashFor(item.id, rec.code) === item.orderCodeHash;
+  }
+
+  function pruneItemCodes() {
+    var changed = false;
+    Object.keys(state.itemCodes || {}).forEach(function (id) {
+      var item = getItem('gecko', id);
+      if (!item || !isItemCodeLocked(item) || orderCodeHashFor(id, state.itemCodes[id].code) !== item.orderCodeHash) {
+        delete state.itemCodes[id];
+        changed = true;
+      }
+    });
+    if (changed) saveItemCodes();
+  }
+
+  function submitItemCode(itemId, code) {
+    var item = getItem('gecko', itemId);
+    if (!item) return { ok: false, error: '개체 정보를 찾을 수 없어요.' };
+    if (!isItemCodeLocked(item)) return { ok: true };
+    var normalized = normalizeCodeInput(code);
+    if (!normalized) return { ok: false, error: '전용 코드를 입력해 주세요.' };
+    if (orderCodeHashFor(itemId, normalized) !== item.orderCodeHash) {
+      return { ok: false, error: '전용 코드가 일치하지 않습니다. 사장님에게 받은 코드를 다시 확인해 주세요.' };
+    }
+    state.itemCodes[itemId] = { code: normalized };
+    saveItemCodes();
+    return { ok: true };
+  }
+
+  function itemDiscountFor(item, unitPrice) {
+    if (!item || !isItemCodeLocked(item) || !isItemUnlocked(item)) return 0;
+    var type = item.orderDiscountType || 'none';
+    var value = toNumber(item.orderDiscountValue);
+    var base = Math.max(0, toNumber(unitPrice));
+    if (type === 'amount') return Math.min(base, Math.max(0, Math.round(value)));
+    if (type === 'rate') return Math.min(base, Math.floor((base * Math.max(0, Math.min(100, value))) / 100));
+    return 0;
+  }
+
+  function itemDiscountText(item) {
+    if (!item || !isItemCodeLocked(item)) return '';
+    if (item.orderDiscountType === 'amount' && item.orderDiscountValue > 0) return formatPrice(item.orderDiscountValue) + ' 할인';
+    if (item.orderDiscountType === 'rate' && item.orderDiscountValue > 0) return item.orderDiscountValue + '% 할인';
+    return '';
+  }
+
+  /* 할인 금액을 기준 금액(상품 정상가) 대비 %로 환산해 표시 (정액 할인도 %로 보여 준다) */
+  function discountPercentValue(discountAmount, baseAmount) {
+    var base = toNumber(baseAmount);
+    var amt = toNumber(discountAmount);
+    if (!(base > 0) || !(amt > 0)) return 0;
+    return Math.round((amt / base) * 1000) / 10;
+  }
+
+  function formatDiscountPercent(discountAmount, baseAmount) {
+    var pct = discountPercentValue(discountAmount, baseAmount);
+    if (!(pct > 0)) return '';
+    if (pct < 0.1) return '1% 미만';
+    if (pct >= 99.95) return '100%';
+    var isWhole = Math.abs(pct - Math.round(pct)) < 0.001;
+    return (isWhole ? String(Math.round(pct)) : pct.toFixed(1)) + '%';
+  }
+
+  /* 상세 화면용: 이 상품 하나에 적용되는 할인(전용 코드 할인 우선, 없으면 전체 할인 코드) */
+  function detailPricingFor(item, kind) {
+    var base = toNumber(item.price);
+    var locked = kind === 'gecko' && isItemCodeLocked(item) && !isItemUnlocked(item);
+    var itemDisc = (kind === 'gecko' && !locked) ? itemDiscountFor(item, base) : 0;
+    var promoDisc = 0;
+    var promoText = '';
+    var promo = state.config && state.config.promo ? state.config.promo : DEFAULT_CONFIG.promo;
+    if (!locked && itemDisc === 0 && state.promo.valid && promo.enabled) {
+      var inTarget = promo.target === 'all' || (promo.target === 'gecko' && kind === 'gecko') || (promo.target === 'supply' && kind === 'supply');
+      if (inTarget) {
+        if (promo.type === 'amount') promoDisc = Math.min(base, Math.max(0, Math.round(toNumber(promo.amount))));
+        else promoDisc = Math.floor((base * toNumber(promo.rate)) / 100);
+        if (promoDisc > base) promoDisc = base;
+        if (promoDisc > 0) promoText = promo.code + ' ' + promoSummaryText(promo);
+      }
+    }
+    var totalDisc = Math.min(base, itemDisc + promoDisc);
+    return {
+      base: base,
+      itemDiscount: itemDisc,
+      promoDiscount: promoDisc,
+      discount: totalDisc,
+      final: Math.max(0, base - totalDisc),
+      label: itemDisc > 0 ? '전용 코드 할인' : promoText
+    };
+  }
+
   /* ---------- shipping & totals ---------- */
   function normalizeShippingData(raw) {
     var src = raw && typeof raw === 'object' ? raw : null;
@@ -632,6 +883,7 @@
     var geckoTotal = 0;
     var supplyTotal = 0;
     var geckoCount = 0;
+    var itemDiscountTotal = 0;
     lines.forEach(function (l) {
       if (!l.available) return;
       if (l.kind === 'gecko') {
@@ -640,41 +892,50 @@
       } else {
         supplyTotal += l.lineTotal;
       }
+      itemDiscountTotal += toNumber(l.itemDiscount);
     });
     return {
       geckoTotal: geckoTotal,
       supplyTotal: supplyTotal,
       goodsTotal: geckoTotal + supplyTotal,
       geckoCount: geckoCount,
+      itemDiscountTotal: itemDiscountTotal,
       hasGecko: geckoCount > 0,
       hasSupply: supplyTotal > 0
     };
   }
 
+  /* 일반 프로모션 할인은 '전용 코드 할인이 적용된 개체'를 제외한 금액에만 적용한다(중복 할인 방지) */
   function discountInfo(lines) {
     var promo = state.config && state.config.promo ? state.config.promo : DEFAULT_CONFIG.promo;
     var totals = goodsTotals(lines);
-    var none = { applied: false, code: '', rate: promo.rate, amount: 0, targetLabel: '' };
+    var none = { applied: false, code: '', type: promo.type, rate: promo.rate, amount: 0, base: 0, targetLabel: promoTargetLabel(promo), label: '' };
     if (!state.promo.valid || !promo.enabled) return none;
     var base = 0;
-    var targetLabel = '분양·용품 전체';
+    var targetLabel = promoTargetLabel(promo);
     if (promo.target === 'gecko') {
-      base = totals.geckoTotal;
-      targetLabel = '분양 개체';
+      base = Math.max(0, totals.geckoTotal - totals.itemDiscountTotal);
     } else if (promo.target === 'supply') {
       base = totals.supplyTotal;
-      targetLabel = '용품';
     } else {
-      base = totals.goodsTotal;
+      base = Math.max(0, totals.goodsTotal - totals.itemDiscountTotal);
     }
-    var amount = Math.floor((base * toNumber(promo.rate)) / 100);
+    var amount = 0;
+    if (promo.type === 'amount') {
+      amount = Math.min(base, Math.max(0, Math.round(toNumber(promo.amount))));
+    } else {
+      amount = Math.floor((base * toNumber(promo.rate)) / 100);
+    }
+    if (amount > base) amount = base;
     return {
       applied: amount > 0,
       code: promo.code,
+      type: promo.type,
       rate: promo.rate,
       amount: amount,
       base: base,
-      targetLabel: targetLabel
+      targetLabel: targetLabel,
+      label: promo.code + ' ' + promoSummaryText(promo)
     };
   }
 
@@ -801,10 +1062,30 @@
     var discount = discountInfo(lines, checkout);
     var supplyShip = suppliesShipping(lines);
     var geckoShip = geckoShippingInfo(lines, checkout);
-    var goodsAfterDiscount = Math.max(0, totals.goodsTotal - discount.amount);
+    var itemDiscounts = [];
+    lines.forEach(function (l) {
+      if (!l.available || !(l.itemDiscount > 0)) return;
+      var item = getItem(l.kind, l.id);
+      itemDiscounts.push({
+        kind: l.kind,
+        id: l.id,
+        name: l.name,
+        code: l.code || '',
+        base: toNumber(l.unitPrice),
+        discountType: item ? item.orderDiscountType : 'none',
+        discountValue: item ? item.orderDiscountValue : 0,
+        amount: l.itemDiscount
+      });
+    });
+    var itemDiscountTotal = itemDiscounts.reduce(function (sum, d) { return sum + toNumber(d.amount); }, 0);
+    var totalDiscount = Math.min(totals.goodsTotal, itemDiscountTotal + discount.amount);
+    var goodsAfterDiscount = Math.max(0, totals.goodsTotal - totalDiscount);
     return {
       totals: totals,
       discount: discount,
+      itemDiscounts: itemDiscounts,
+      itemDiscountTotal: itemDiscountTotal,
+      totalDiscount: totalDiscount,
       suppliesShipping: supplyShip,
       geckoShipping: geckoShip,
       goodsAfterDiscount: goodsAfterDiscount,
@@ -893,6 +1174,9 @@
       '<h3 class="card-name">' + escapeHtml(item.name) + '</h3>' +
       '<div class="card-meta">' + meta.join('') + '</div>' +
       '<p class="card-price' + (isSoldGecko(item) ? ' is-sold' : '') + '">' + escapeHtml(isSoldGecko(item) ? '분양 완료' : formatPrice(item.price)) + '</p>' +
+      (isItemCodeLocked(item) && !isSoldGecko(item)
+        ? '<p class="card-code-note">전용 코드 입력 필요' + (itemDiscountText(item) ? ' · ' + escapeHtml(itemDiscountText(item)) : '') + '</p>'
+        : '') +
       '</div>' +
       '</article>';
   }
@@ -1039,6 +1323,7 @@
         state.shippingError = new Error('배송 정보를 불러오지 못했습니다.');
       }
       state.loaded = true;
+      pruneItemCodes();
       applyConfigToStatic();
       if (state.promo.code && !isPromoValid(state.promo.code)) {
         state.promo = { code: '', valid: false };
@@ -1207,8 +1492,11 @@
     state.modal = { type: 'item', kind: kind, id: id };
     state.detailImages = item.images.slice();
     state.detailIndex = 0;
-    var purchasable = isPurchasable(kind, item);
+    var locked = kind === 'gecko' && isItemCodeLocked(item);
+    var unlocked = !locked || isItemUnlocked(item);
     var soldGecko = kind === 'gecko' && isSoldGecko(item);
+    var purchasable = isPurchasable(kind, item) && !(locked && !unlocked);
+    var pricing = soldGecko ? null : detailPricingFor(item, kind);
     var html = '<div class="detail">' + detailGalleryHtml(item);
 
     html += '<div class="detail-top">' +
@@ -1216,7 +1504,41 @@
       (kind === 'gecko' && item.morph ? '<span class="detail-morph">' + escapeHtml(item.morph) + '</span>' : '<span class="detail-morph">렙타일 용품</span>') +
       '</div>';
     html += '<h2 class="detail-name" id="modalTitle">' + escapeHtml(item.name) + '</h2>';
-    html += '<p class="detail-price' + (soldGecko ? ' is-sold' : '') + '">' + escapeHtml(soldGecko ? '분양 완료' : formatPrice(item.price)) + '</p>';
+    if (soldGecko) {
+      html += '<p class="detail-price is-sold">분양 완료</p>';
+    } else if (pricing && pricing.discount > 0) {
+      html += '<div class="detail-price-wrap">' +
+        '<p class="detail-price"><s class="price-orig">' + escapeHtml(formatPrice(pricing.base)) + '</s>' +
+        '<span class="price-now">' + escapeHtml(formatPrice(pricing.final)) + '</span>' +
+        '<span class="price-off-badge">총 ' + escapeHtml(formatDiscountPercent(pricing.discount, pricing.base)) + ' 할인</span></p>' +
+        '<p class="detail-price-note">' + escapeHtml((pricing.label || '할인') + ' -' + formatPrice(pricing.discount)) + '</p>' +
+        '</div>';
+    } else {
+      html += '<p class="detail-price">' + escapeHtml(formatPrice(item.price)) + '</p>';
+    }
+
+    /* 개체 전용 주문 코드 */
+    if (locked && !soldGecko) {
+      if (unlocked) {
+        html += '<div class="detail-code-box is-unlocked">' +
+          '<p class="detail-code-title">전용 주문 코드 인증 완료 <span class="detail-code-pill">' + escapeHtml(state.itemCodes[item.id].code) + '</span></p>' +
+          (pricing && pricing.itemDiscount > 0
+            ? '<p class="detail-code-desc">전용 코드 할인 ' + escapeHtml(formatPrice(pricing.itemDiscount) + ' (' + formatDiscountPercent(pricing.itemDiscount, pricing.base) + ')') + '이 적용되었습니다.</p>'
+            : '<p class="detail-code-desc">이제 장바구니에 담고 주문할 수 있습니다.</p>') +
+          '</div>';
+      } else {
+        html += '<div class="detail-code-box">' +
+          '<p class="detail-code-title">전용 주문 코드가 필요한 개체입니다</p>' +
+          '<p class="detail-code-desc">사장님에게 받은 전용 코드를 입력하면 장바구니에 담을 수 있고' +
+          (itemDiscountText(item) ? ', 코드 적용 시 ' + escapeHtml(itemDiscountText(item)) + '이 적용됩니다.' : ' 있습니다.') + '</p>' +
+          '<div class="promo-row detail-code-row">' +
+          '<input class="text-input" id="detailOrderCode" type="text" placeholder="전용 코드 입력 (예: MACAL-XXXX-XXXX)" autocapitalize="characters" autocomplete="off" spellcheck="false" />' +
+          '<button class="btn btn-small btn-outline" type="button" id="detailCodeApply">코드 확인</button>' +
+          '</div>' +
+          '<div class="promo-hint" id="detailCodeHint"></div>' +
+          '</div>';
+      }
+    }
 
     if (kind === 'gecko') {
       var age = calcAge(item.hatchDate);
@@ -1265,7 +1587,8 @@
     }
     var addLabel = '장바구니 담기';
     if (!purchasable) {
-      addLabel = kind === 'gecko' ? (item.status === '예약중' ? '예약중인 개체입니다' : '분양 완료된 개체입니다') : '품절된 상품입니다';
+      if (locked && !unlocked && isPurchasable(kind, item)) addLabel = '전용 코드 입력 후 담기 가능';
+      else addLabel = kind === 'gecko' ? (item.status === '예약중' ? '예약중인 개체입니다' : '분양 완료된 개체입니다') : '품절된 상품입니다';
     }
     html += '<button class="btn btn-primary" type="button" id="detailAddBtn"' + (purchasable ? '' : ' disabled') + '>' + addLabel + '</button>';
     html += '</div></div>';
@@ -1275,6 +1598,16 @@
     var qty = 1;
 
     var body = byId('modalBody');
+    var detailCodeField = byId('detailOrderCode');
+    if (detailCodeField) {
+      detailCodeField.addEventListener('keydown', function (ev) {
+        if (ev.key === 'Enter') {
+          ev.preventDefault();
+          var applyBtn = byId('detailCodeApply');
+          if (applyBtn) applyBtn.click();
+        }
+      });
+    }
 
     body.onclick = function (ev) {
       if (!ev.target.closest) return;
@@ -1291,6 +1624,20 @@
       var parentPhoto = ev.target.closest('[data-parent-photo]');
       if (parentPhoto) {
         openLightbox([parentPhoto.getAttribute('data-parent-photo')], 0, parentPhoto.getAttribute('data-parent-label'));
+        return;
+      }
+      if (ev.target.closest('#detailCodeApply')) {
+        var codeInput = byId('detailOrderCode');
+        var codeRes = submitItemCode(id, codeInput ? codeInput.value : '');
+        if (codeRes.ok) {
+          toast('전용 코드가 확인되었습니다.');
+          openItemModal(kind, id);
+          renderAll();
+        } else {
+          var codeHint = byId('detailCodeHint');
+          if (codeHint) { codeHint.textContent = codeRes.error; codeHint.className = 'promo-hint is-error'; }
+          if (codeInput) codeInput.focus();
+        }
         return;
       }
       if (ev.target.closest('[data-qty-inc]')) {
@@ -1352,6 +1699,7 @@
     }
 
     var hasUnavailable = lines.some(function (l) { return !l.available; });
+    var hasLocked = lines.some(function (l) { return l.locked; });
     var total = lines.reduce(function (sum, l) { return sum + (l.available ? l.lineTotal : 0); }, 0);
 
     var html = '<h2 class="modal-title" id="modalTitle">장바구니 <span class="section-title-en">Cart</span></h2><div class="cart-list">';
@@ -1365,12 +1713,16 @@
         '<p class="cart-item-kind">' + kindText + '</p>' +
         '<p class="cart-item-name">' + escapeHtml(line.name) + '</p>' +
         (line.optionsText ? '<p class="cart-item-opts">' + escapeHtml(line.optionsText) + '</p>' : '') +
-        (line.available ? '' : '<p class="cart-item-opts">현재 구매할 수 없는 상품입니다. 삭제 후 다시 담아 주세요.</p>') +
+        (line.locked ? '<p class="cart-item-opts is-warn">전용 주문 코드가 필요한 개체입니다. 코드를 입력해야 주문할 수 있어요.</p>' : '') +
+        (!line.available && !line.locked ? '<p class="cart-item-opts">현재 구매할 수 없는 상품입니다. 삭제 후 다시 담아 주세요.</p>' : '') +
         (line.kind === 'gecko' && line.status === '분양완료'
           ? '<p class="cart-item-price is-sold">분양 완료</p>'
-          : '<p class="cart-item-price">' + escapeHtml(formatPrice(line.lineTotal)) + (line.qty > 1 ? ' <span style="font-weight:500;color:var(--charcoal-55)">(' + escapeHtml(formatPrice(line.unitPrice)) + ' × ' + line.qty + ')</span>' : '') + '</p>') +
+          : line.itemDiscount > 0
+            ? '<p class="cart-item-price"><s class="price-orig">' + escapeHtml(formatPrice(line.unitPrice)) + '</s> <span class="price-now">' + escapeHtml(formatPrice(line.payableTotal)) + '</span> <span class="cart-item-off">-' + escapeHtml(formatPrice(line.itemDiscount)) + ' (' + escapeHtml(formatDiscountPercent(line.itemDiscount, line.unitPrice)) + ')</span></p>'
+            : '<p class="cart-item-price">' + escapeHtml(formatPrice(line.lineTotal)) + (line.qty > 1 ? ' <span style="font-weight:500;color:var(--charcoal-55)">(' + escapeHtml(formatPrice(line.unitPrice)) + ' × ' + line.qty + ')</span>' : '') + '</p>') +
         '</div>' +
         '<div class="cart-item-side">' +
+        (line.locked ? '<button class="btn-tiny is-accent" type="button" data-cart-unlock="' + index + '">코드 입력</button>' : '') +
         (line.kind === 'supply'
           ? '<div class="qty-stepper is-small" aria-label="수량"><button type="button" data-cart-dec="' + index + '" aria-label="수량 줄이기">−</button><span>' + line.qty + '</span><button type="button" data-cart-inc="' + index + '" aria-label="수량 늘리기">+</button></div>'
           : '<span class="cart-item-opts">수량 1</span>') +
@@ -1381,19 +1733,31 @@
     html += '</div>';
     var totals = goodsTotals(lines);
     var discount = discountInfo(lines);
+    var cartItemDiscountTotal = lines.reduce(function (sum, l) { return sum + (l.available ? toNumber(l.itemDiscount) : 0); }, 0);
+    var cartTotalDiscount = Math.min(totals.goodsTotal, cartItemDiscountTotal + discount.amount);
+    var cartFinalGoods = Math.max(0, totals.goodsTotal - cartTotalDiscount);
     var summaryRows = '';
     if (totals.hasGecko) summaryRows += '<div class="cart-total-row is-sub"><span>분양 합계</span><span>' + escapeHtml(formatPrice(totals.geckoTotal)) + '</span></div>';
     if (totals.hasSupply) summaryRows += '<div class="cart-total-row is-sub"><span>용품 합계</span><span>' + escapeHtml(formatPrice(totals.supplyTotal)) + '</span></div>';
+    lines.forEach(function (l) {
+      if (l.available && l.itemDiscount > 0) {
+        summaryRows += '<div class="cart-total-row is-sub is-discount"><span>「' + escapeHtml(l.name) + '」 전용 코드 할인 (' + escapeHtml(l.code) + ') <span class="discount-pct">' + escapeHtml(formatDiscountPercent(l.itemDiscount, l.unitPrice)) + '</span></span><span>-' + escapeHtml(formatPrice(l.itemDiscount)) + '</span></div>';
+      }
+    });
     if (discount.applied) {
-      summaryRows += '<div class="cart-total-row is-sub is-discount"><span>' + escapeHtml(discount.code + ' ' + discount.rate + '% 할인') + '</span><span>-' + escapeHtml(formatPrice(discount.amount)) + '</span></div>';
+      summaryRows += '<div class="cart-total-row is-sub is-discount"><span>' + escapeHtml(discount.label) + ' <span class="discount-pct">' + escapeHtml(formatDiscountPercent(discount.amount, discount.base)) + '</span></span><span>-' + escapeHtml(formatPrice(discount.amount)) + '</span></div>';
     }
-    summaryRows += '<div class="cart-total-row"><span>상품 합계</span><strong>' + escapeHtml(formatPrice(totals.goodsTotal - discount.amount)) + '</strong></div>';
+    summaryRows += '<div class="cart-total-row"><span>상품 합계' + (cartTotalDiscount > 0 ? ' <span class="discount-badge">총 ' + escapeHtml(formatDiscountPercent(cartTotalDiscount, totals.goodsTotal)) + ' 할인</span>' : '') + '</span>' +
+      '<span class="total-price-wrap">' + (cartTotalDiscount > 0 ? '<s class="price-orig">' + escapeHtml(formatPrice(totals.goodsTotal)) + '</s> ' : '') + '<strong>' + escapeHtml(formatPrice(cartFinalGoods)) + '</strong></span></div>';
+    if (cartTotalDiscount > 0) {
+      summaryRows += '<p class="cart-discount-summary">정상가 ' + escapeHtml(formatPrice(totals.goodsTotal)) + ' → 할인가 ' + escapeHtml(formatPrice(cartFinalGoods)) + ' (총 ' + escapeHtml(formatPrice(cartTotalDiscount)) + ' 할인)</p>';
+    }
 
     var promoHtml = '<div class="promo-box">' +
       '<label class="promo-label" for="promoCode">' + escapeHtml(state.config.promo.label) + ' 코드</label>';
     if (state.promo.valid) {
       promoHtml += '<div class="promo-applied"><span class="promo-code">' + escapeHtml(state.promo.code) + '</span>' +
-        '<span class="promo-desc">' + escapeHtml(discount.rate + '% 할인 적용 중') + '</span>' +
+        '<span class="promo-desc">' + escapeHtml(promoSummaryText(state.config.promo) + ' 적용 중') + '</span>' +
         '<button class="btn-tiny" type="button" data-promo-clear>해제</button></div>';
     } else {
       promoHtml += '<div class="promo-row">' +
@@ -1409,7 +1773,7 @@
     html += '<div class="notice-banner"><span class="notice-mark" aria-hidden="true">!</span><span>' + escapeHtml(state.config.orderNotice) + '</span></div>';
     html += '<div class="modal-actions">' +
       (hasUnavailable
-        ? '<p class="form-error">구매할 수 없는 상품이 포함되어 있어요. 해당 상품을 삭제한 뒤 주문해 주세요.</p>'
+        ? '<p class="form-error">' + (hasLocked ? '전용 주문 코드 입력이 필요한 개체가 포함되어 있어요. [코드 입력]으로 코드를 확인하거나 해당 개체를 삭제한 뒤 주문해 주세요.' : '구매할 수 없는 상품이 포함되어 있어요. 해당 상품을 삭제한 뒤 주문해 주세요.') + '</p>'
         : '<button class="btn btn-primary btn-block" type="button" data-cart-checkout>주문서 작성하기</button>') +
       '<button class="btn-link" type="button" data-close-modal>계속 둘러보기</button>' +
       '</div>';
@@ -1441,6 +1805,11 @@
       if (t.hasAttribute('data-promo-clear')) {
         clearPromoCode();
         openCartModal();
+        return;
+      }
+      if (t.hasAttribute('data-cart-unlock')) {
+        var unlockIdx = Number(t.getAttribute('data-cart-unlock'));
+        if (lines[unlockIdx]) openItemModal('gecko', lines[unlockIdx].id);
         return;
       }
       if (t.hasAttribute('data-cart-inc')) {
@@ -1621,7 +1990,7 @@
       '<label class="promo-label" for="promoCode">' + escapeHtml(cfg.promo.label) + ' 코드</label>' +
       (state.promo.valid
         ? '<div class="promo-applied"><span class="promo-code">' + escapeHtml(state.promo.code) + '</span>' +
-          '<span class="promo-desc">' + escapeHtml(quote.discount.rate + '% 할인 ' + (quote.discount.targetLabel ? '· ' + quote.discount.targetLabel : '')) + '</span>' +
+          '<span class="promo-desc">' + escapeHtml(promoSummaryText(cfg.promo) + ' · ' + promoTargetLabel(cfg.promo)) + '</span>' +
           '<button class="btn-tiny" type="button" data-promo-clear>해제</button></div>'
         : '<div class="promo-row"><input class="text-input" id="promoCode" type="text" placeholder="할인 코드 입력" autocapitalize="characters" autocomplete="off" spellcheck="false" />' +
           '<button class="btn btn-small btn-outline" type="button" data-promo-apply>적용</button></div>') +
@@ -1697,7 +2066,12 @@
       var rows = '';
       if (q.totals.hasGecko) rows += '<div class="fee-row"><span>분양 합계</span><span>' + escapeHtml(formatPrice(q.totals.geckoTotal)) + '</span></div>';
       if (q.totals.hasSupply) rows += '<div class="fee-row"><span>용품 합계</span><span>' + escapeHtml(formatPrice(q.totals.supplyTotal)) + '</span></div>';
-      if (q.discount.applied) rows += '<div class="fee-row is-discount"><span>' + escapeHtml(q.discount.code + ' ' + q.discount.rate + '% 할인') + '</span><span>-' + escapeHtml(formatPrice(q.discount.amount)) + '</span></div>';
+      q.itemDiscounts.forEach(function (d) {
+        rows += '<div class="fee-row is-discount"><span>「' + escapeHtml(d.name) + '」 전용 코드 할인 (' + escapeHtml(d.code) + ') <span class="discount-pct">' + escapeHtml(formatDiscountPercent(d.amount, d.base)) + '</span></span><span>-' + escapeHtml(formatPrice(d.amount)) + '</span></div>';
+      });
+      if (q.discount.applied) {
+        rows += '<div class="fee-row is-discount"><span>' + escapeHtml(q.discount.label) + ' <span class="discount-pct">' + escapeHtml(formatDiscountPercent(q.discount.amount, q.discount.base)) + '</span></span><span>-' + escapeHtml(formatPrice(q.discount.amount)) + '</span></div>';
+      }
       if (q.totals.hasGecko) {
         rows += '<div class="fee-row"><span>분양 배송비' + (q.geckoShipping.ready && q.geckoShipping.carrier !== 'direct' ? ' <span class="fee-sub">' + escapeHtml(q.geckoShipping.detail) + '</span>' : '') + '</span><span>' +
           (q.geckoShipping.carrier === 'direct' ? '무료' : (q.geckoShipping.ready ? escapeHtml(formatPrice(q.geckoShipping.fee)) : '미선택')) + '</span></div>';
@@ -1705,7 +2079,16 @@
       if (q.totals.hasSupply) {
         rows += '<div class="fee-row"><span>용품 배송비</span><span>' + (q.suppliesShipping.free ? '무료' : escapeHtml(formatPrice(q.suppliesShipping.fee))) + '</span></div>';
       }
-      rows += '<div class="fee-row is-total"><span>최종 입금 금액</span><strong>' + escapeHtml(formatPrice(q.total)) + '</strong></div>';
+      if (q.totalDiscount > 0) {
+        var totalPct = formatDiscountPercent(q.totalDiscount, q.totals.goodsTotal);
+        var undiscountedTotal = q.total + q.totalDiscount;
+        var shipFeeSum = toNumber(q.suppliesShipping.fee) + toNumber(q.geckoShipping.fee);
+        rows += '<div class="fee-row is-total is-discounted"><span>최종 입금 금액 <span class="discount-badge">총 ' + escapeHtml(totalPct) + ' 할인</span></span>' +
+          '<span class="total-price-wrap"><s class="price-orig">' + escapeHtml(formatPrice(undiscountedTotal)) + '</s> <strong>' + escapeHtml(formatPrice(q.total)) + '</strong></span></div>' +
+          '<p class="fee-total-note">상품 정상가 ' + escapeHtml(formatPrice(q.totals.goodsTotal)) + ' → 할인가 ' + escapeHtml(formatPrice(Math.max(0, q.totals.goodsTotal - q.totalDiscount))) + ' (' + escapeHtml(formatPrice(q.totalDiscount)) + ' 할인' + (shipFeeSum > 0 ? ' · 배송비 ' + escapeHtml(formatPrice(shipFeeSum)) : '') + ')</p>';
+      } else {
+        rows += '<div class="fee-row is-total"><span>최종 입금 금액</span><strong>' + escapeHtml(formatPrice(q.total)) + '</strong></div>';
+      }
       summaryEl.innerHTML = rows;
 
       var need = needsAddress(q);
@@ -1916,6 +2299,23 @@
     });
     var gecko = quote.geckoShipping;
     var supply = quote.suppliesShipping;
+    var itemDiscounts = (quote.itemDiscounts || []).map(function (d) {
+      return {
+        kind: d.kind,
+        id: d.id,
+        name: d.name,
+        code: d.code,
+        base: d.base,
+        discountType: d.discountType,
+        discountValue: d.discountValue,
+        amount: d.amount
+      };
+    });
+    var codeParts = [];
+    itemDiscounts.forEach(function (d) {
+      if (d.code) codeParts.push(d.code + ' (' + d.name + ')');
+    });
+    if (quote.discount.applied) codeParts.push(quote.discount.code);
     return {
       type: 'order',
       source: 'macalidonia-site',
@@ -1927,9 +2327,22 @@
       geckoTotal: quote.totals.geckoTotal,
       supplyTotal: quote.totals.supplyTotal,
       geckoCount: quote.totals.geckoCount,
-      discountCode: quote.discount.applied ? quote.discount.code : '',
-      discountRate: quote.discount.applied ? quote.discount.rate : 0,
-      discountAmount: quote.discount.amount,
+      /* 할인 코드·할인 금액: 개체 전용 코드 할인 + 일반 할인 코드 할인을 합산한 총액 (기존 시트 열과 호환) */
+      discountCode: codeParts.join(' + '),
+      discountRate: (quote.discount.applied && quote.discount.type === 'rate' && itemDiscounts.length === 0) ? quote.discount.rate : 0,
+      discountAmount: quote.totalDiscount,
+      discountPercent: formatDiscountPercent(quote.totalDiscount, quote.totals.goodsTotal),
+      itemDiscounts: itemDiscounts,
+      itemDiscountTotal: quote.itemDiscountTotal,
+      promoDiscount: quote.discount.applied ? {
+        code: quote.discount.code,
+        type: quote.discount.type,
+        rate: quote.discount.type === 'rate' ? quote.discount.rate : 0,
+        amount: quote.discount.amount,
+        base: quote.discount.base,
+        target: state.config.promo.target,
+        label: quote.discount.label
+      } : { code: '', type: '', rate: 0, amount: 0, base: 0, target: '', label: '' },
       suppliesShipping: {
         fee: supply.fee,
         free: supply.free,
@@ -2021,8 +2434,18 @@
     lines.push('');
     lines.push('■ 요금 명세');
     lines.push('상품 합계: ' + formatPrice(order.goodsTotal != null ? order.goodsTotal : order.total));
-    if (order.discountAmount > 0) {
-      lines.push('할인: -' + formatPrice(order.discountAmount) + ' (' + order.discountCode + ' ' + order.discountRate + '%)');
+    if (order.itemDiscounts && order.itemDiscounts.length) {
+      order.itemDiscounts.forEach(function (d) {
+        lines.push('전용 코드 할인 (' + d.name + ' · ' + d.code + '): -' + formatPrice(d.amount) + (d.base > 0 ? ' (' + formatDiscountPercent(d.amount, d.base) + ')' : ''));
+      });
+    }
+    if (order.promoDiscount && order.promoDiscount.amount > 0) {
+      lines.push('할인: -' + formatPrice(order.promoDiscount.amount) + ' (' + order.promoDiscount.label + ')');
+    } else if (order.discountAmount > 0) {
+      lines.push('할인: -' + formatPrice(order.discountAmount) + ' (' + order.discountCode + (order.discountRate ? ' ' + order.discountRate + '%' : '') + ')');
+    }
+    if (order.discountAmount > 0 && order.goodsTotal > 0) {
+      lines.push('총 할인: 상품 금액 대비 ' + formatDiscountPercent(order.discountAmount, order.goodsTotal) + ' (정상가 ' + formatPrice(order.goodsTotal) + ' → 할인가 ' + formatPrice(Math.max(0, order.goodsTotal - order.discountAmount)) + ')');
     }
     if (order.geckoTotal > 0) {
       var gs = order.geckoShipping || {};
@@ -2261,6 +2684,7 @@
     state.config = normalizeConfig(null);
     applyConfigToStatic();
     loadPromo();
+    loadItemCodes();
     bindEvents();
     handleRoute();
     loadData();
@@ -2278,6 +2702,24 @@
     isWebhookConfigured: isWebhookConfigured,
     refreshData: loadData,
     accountSummary: accountSummary,
+    copyText: copyText,
+    sha256Hex: sha256Hex,
+    normalizeCodeInput: normalizeCodeInput,
+    orderCodeHashFor: orderCodeHashFor,
+    formatDiscountPercent: formatDiscountPercent,
+    promoSummaryText: promoSummaryText,
+    __setPromoForTest: function (code) {
+      var ok = applyPromoCode(code);
+      return ok;
+    },
+    __stateForTest: function () {
+      return {
+        promo: state.promo,
+        itemCodes: state.itemCodes,
+        cart: state.cart,
+        modal: state.modal
+      };
+    },
     /* 검증용(공개 카탈로그를 건드리지 않고 임시 상품으로 화면·계산을 확인할 때) */
     __setCatalogForTest: function (raw) {
       state.catalog = normalizeCatalog(raw);

@@ -24,6 +24,7 @@
     editing: null,
     formImages: [],
     formParents: { sire: null, dam: null },
+    formOrderCode: { hash: '', plain: '' },
     pendingParent: '',
     busy: false,
     message: null,
@@ -83,7 +84,128 @@
   function resetFormImages() {
     admin.formImages = [];
     admin.formParents = emptyParents();
+    admin.formOrderCode = { hash: '', plain: '' };
     admin.pendingParent = '';
+  }
+
+  /* ---------- 전용 주문 코드·할인 코드 생성 ---------- */
+  var CODE_CHARS = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789'; /* 0·O·1·I·L 제외 */
+
+  function randomChars(count) {
+    var arr = new Uint8Array(count);
+    if (window.crypto && window.crypto.getRandomValues) {
+      window.crypto.getRandomValues(arr);
+    } else {
+      for (var i = 0; i < count; i++) arr[i] = Math.floor(Math.random() * 256);
+    }
+    var out = '';
+    for (var j = 0; j < count; j++) out += CODE_CHARS.charAt(arr[j] % CODE_CHARS.length);
+    return out;
+  }
+
+  function generateOrderCode() {
+    var s = randomChars(8);
+    return 'MACAL-' + s.slice(0, 4) + '-' + s.slice(4, 8);
+  }
+
+  function generatePromoCode() {
+    return 'MACAL-' + randomChars(4);
+  }
+
+  function adminGeckoId() {
+    if (!admin.editing || admin.editing.kind !== 'gecko') return '';
+    return admin.editing.id || admin.editing.pendingId || '';
+  }
+
+  function orderCodeBodyHtml() {
+    var hash = admin.formOrderCode ? admin.formOrderCode.hash : '';
+    var plain = admin.formOrderCode ? admin.formOrderCode.plain : '';
+    var html = '<div class="oc-status-row">';
+    if (hash) {
+      html += '<span class="oc-badge is-set">코드 설정됨</span><span class="form-hint" style="margin:0">SHA-256 해시로 저장됩니다. 코드 원문은 다시 표시되지 않습니다.</span>';
+    } else {
+      html += '<span class="oc-badge">설정 안 됨</span><span class="form-hint" style="margin:0">비워 두면 기존처럼 누구나 바로 장바구니에 담을 수 있습니다.</span>';
+    }
+    html += '</div>';
+    if (plain) {
+      html += '<div class="oc-plain-box">' +
+        '<p class="oc-plain-label">새 전용 코드 (지금 이 화면에서만 표시)</p>' +
+        '<div class="oc-plain-row"><code id="ocPlainCode">' + esc(plain) + '</code>' +
+        '<button class="btn-tiny" type="button" data-action="copy-ordercode">복사</button></div>' +
+        '<p class="form-hint">저장하기 전에 복사해 두세요. 저장하면 해시만 남고 코드 원문은 사이트·catalog.json 어디에도 저장되지 않습니다.</p></div>';
+    }
+    html += '<div class="oc-actions">' +
+      '<button class="btn-tiny is-accent" type="button" data-action="gen-ordercode">' + (hash ? '새 코드 재생성' : '전용 코드 자동 생성') + '</button>' +
+      (hash ? '<button class="btn-tiny is-danger" type="button" data-action="clear-ordercode">코드 해제</button>' : '') +
+      '</div>' +
+      '<div class="oc-manual-row">' +
+      '<input class="text-input" id="ocManualInput" type="text" placeholder="직접 입력 (예: MACAL-AB12-CD34)" autocapitalize="characters" autocomplete="off" spellcheck="false" maxlength="32" />' +
+      '<button class="btn-tiny" type="button" data-action="apply-ordercode">입력한 코드로 설정</button>' +
+      '</div>';
+    return html;
+  }
+
+  function renderOrderCodeBody() {
+    var el = byId('adminOrderCodeBody');
+    if (el) el.innerHTML = orderCodeBodyHtml();
+  }
+
+  function generateAdminOrderCode() {
+    var id = adminGeckoId();
+    if (!id) return;
+    var used = {};
+    (admin.catalog.geckos || []).forEach(function (g) { if (g.orderCodeHash) used[g.orderCodeHash] = true; });
+    var code = '';
+    var hash = '';
+    for (var tries = 0; tries < 6; tries++) {
+      code = generateOrderCode();
+      hash = window.MacApp.orderCodeHashFor(id, code);
+      if (!used[hash]) break;
+    }
+    var manual = byId('ocManualInput');
+    if (manual) manual.value = '';
+    admin.formOrderCode = { hash: hash, plain: code };
+    renderOrderCodeBody();
+    toast('전용 코드를 생성했습니다. 복사해 두세요.');
+  }
+
+  function applyManualOrderCode() {
+    var id = adminGeckoId();
+    if (!id) return;
+    var input = byId('ocManualInput');
+    var raw = window.MacApp.normalizeCodeInput(input ? input.value : '');
+    if (raw.length < 4) {
+      toast('전용 코드는 4자 이상 입력해 주세요.');
+      if (input) input.focus();
+      return;
+    }
+    admin.formOrderCode = { hash: window.MacApp.orderCodeHashFor(id, raw), plain: raw };
+    if (input) input.value = '';
+    renderOrderCodeBody();
+    toast('입력한 코드로 설정했습니다.');
+  }
+
+  function orderCodeSectionHtml(v) {
+    var t = v.orderDiscountType || 'none';
+    var val = t === 'none' ? '' : (v.orderDiscountValue || '');
+    return '<div class="form-field span-2 admin-ordercode" id="adminOrderCode">' +
+      '<label>전용 주문 코드 <span style="font-weight:400;color:var(--charcoal-55)">(선택 · 코드를 입력한 손님만 장바구니 담기·주문 가능)</span></label>' +
+      '<div class="oc-box">' +
+      '<p class="form-hint" style="margin-top:0">코드를 설정하면 공개 화면에서 <strong>가격은 그대로 보이고</strong>, 사장님에게 받은 코드를 입력한 손님만 장바구니에 담고 주문할 수 있습니다. 코드는 SHA-256 해시로만 저장되어 소스·catalog.json에 원문이 남지 않습니다.</p>' +
+      '<div id="adminOrderCodeBody">' + orderCodeBodyHtml() + '</div>' +
+      '<div class="admin-form-grid" style="margin-top:10px">' +
+      '<div class="form-field"><label for="ocDiscountType">전용 코드 할인 방식</label>' +
+      '<select class="select-input" id="ocDiscountType">' +
+      '<option value="none"' + (t === 'none' ? ' selected' : '') + '>할인 없음</option>' +
+      '<option value="amount"' + (t === 'amount' ? ' selected' : '') + '>정액 할인 (원)</option>' +
+      '<option value="rate"' + (t === 'rate' ? ' selected' : '') + '>정률 할인 (%)</option>' +
+      '</select></div>' +
+      '<div class="form-field" id="ocDiscountValueField"' + (t === 'none' ? ' hidden' : '') + '>' +
+      '<label for="ocDiscountValue" id="ocDiscountValueLabel">' + (t === 'rate' ? '할인율 (%)' : '할인 금액 (원)') + '</label>' +
+      '<input class="text-input" id="ocDiscountValue" type="number" inputmode="numeric" min="0"' + (t === 'rate' ? ' max="100"' : '') + ' step="1" value="' + esc(val) + '" placeholder="' + (t === 'rate' ? '예: 10' : '예: 10000') + '" /></div>' +
+      '</div>' +
+      '<p class="form-hint">손님이 전용 코드를 입력하면 이 개체 가격에 할인이 바로 적용됩니다. 일반 할인 코드(톡방 할인)와 함께 적용된 경우, 전용 코드가 적용된 이 개체에는 일반 할인 코드를 중복 적용하지 않고 나머지 상품에만 적용합니다.</p>' +
+      '</div></div>';
   }
 
   /* ---------- storage ---------- */
@@ -601,7 +723,7 @@
       }
     }
     var v = item || (kind === 'gecko'
-      ? { name: '', morph: '', sex: '미구분', status: '분양중', pinned: false, hatchDate: '', weight: '', father: '', mother: '', price: '', options: [], description: '' }
+      ? { name: '', morph: '', sex: '미구분', status: '분양중', pinned: false, hatchDate: '', weight: '', father: '', mother: '', price: '', options: [], description: '', orderCodeHash: '', orderDiscountType: 'none', orderDiscountValue: 0 }
       : { name: '', status: '판매중', price: '', options: [], description: '' });
 
     var html = '<form id="itemForm" data-kind="' + kind + '" novalidate>' +
@@ -637,7 +759,8 @@
         '<input class="text-input" id="fMother" type="text" value="' + esc(v.mother) + '" placeholder="예: 메리" /></div>' +
         '<div class="form-field"><label for="fStatus">분양 상태</label>' +
         '<select class="select-input" id="fStatus">' + statusOptions('gecko', v.status) + '</select></div>' +
-        '<div class="form-field"><label class="check-row" for="fPinned"><input type="checkbox" id="fPinned"' + (v.pinned ? ' checked' : '') + ' /> <span>상단 고정 <span style="font-weight:400;color:var(--charcoal-55);font-size:.74rem">(고객 분양 목록 맨 앞에 표시)</span></span></label></div>';
+        '<div class="form-field"><label class="check-row" for="fPinned"><input type="checkbox" id="fPinned"' + (v.pinned ? ' checked' : '') + ' /> <span>상단 고정 <span style="font-weight:400;color:var(--charcoal-55);font-size:.74rem">(고객 분양 목록 맨 앞에 표시)</span></span></label></div>' +
+        orderCodeSectionHtml(v);
     } else {
       html += '<div class="form-field"><label for="fStatus">판매 상태</label>' +
         '<select class="select-input" id="fStatus">' + statusOptions('supply', v.status) + '</select></div>';
@@ -711,6 +834,9 @@
           .filter(Boolean).join(' · ');
         var cats = window.MacApp.morphCategoriesFor(item, (admin.config && admin.config.morphCategories) || []);
         if (cats.length) sub += ' · 카테고리 ' + cats.join('·');
+        if (kind === 'gecko' && item.orderCodeHash) {
+          sub += ' · 전용코드' + (item.orderDiscountType === 'amount' && item.orderDiscountValue > 0 ? ' (' + fmt(item.orderDiscountValue) + ' 할인)' : item.orderDiscountType === 'rate' && item.orderDiscountValue > 0 ? ' (' + item.orderDiscountValue + '% 할인)' : '');
+        }
       } else {
         sub = fmt(item.price) + ' · ' + (item.options.length ? '옵션 ' + item.options.length + '개' : '옵션 없음') +
           (item.description ? ' · ' + item.description.slice(0, 26) : '');
@@ -719,7 +845,8 @@
         '<div class="admin-item-thumb">' + thumb + '</div>' +
         '<div class="admin-item-info">' +
         '<div class="admin-item-name">' + esc(item.name) + ' <span class="admin-pill ' + badgeClass(item.status) + '">' + esc(item.status) + '</span>' +
-        (pinned ? ' <span class="admin-pill admin-pill-pin">상단 고정</span>' : '') + '</div>' +
+        (pinned ? ' <span class="admin-pill admin-pill-pin">상단 고정</span>' : '') +
+        (kind === 'gecko' && item.orderCodeHash ? ' <span class="admin-pill admin-pill-code">전용코드</span>' : '') + '</div>'
         '<div class="admin-item-sub">' + esc(sub) + '</div>' +
         '</div>' +
         '<div class="admin-item-actions">' +
@@ -806,10 +933,19 @@
       '<h3>할인 코드 · 배송비</h3>' +
       '<div class="admin-form-grid">' +
       '<div class="form-field"><label for="cfgPromoCode">할인 코드</label>' +
-      '<input class="text-input" id="cfgPromoCode" type="text" value="' + esc(c.promo.code) + '" autocapitalize="characters" autocomplete="off" spellcheck="false" />' +
+      '<div class="promo-row" style="gap:6px"><input class="text-input" id="cfgPromoCode" type="text" value="' + esc(c.promo.code) + '" autocapitalize="characters" autocomplete="off" spellcheck="false" />' +
+      '<button class="btn-tiny" type="button" data-action="gen-promocode">자동 생성</button>' +
+      '<button class="btn-tiny" type="button" data-action="copy-promocode">복사</button></div>' +
       '<p class="form-hint">대소문자 구분 없이 비교합니다. 코드는 오픈채팅방 공지에만 안내해 주세요.</p></div>' +
-      '<div class="form-field"><label for="cfgPromoRate">할인율 (%)</label>' +
-      '<input class="text-input" id="cfgPromoRate" type="number" min="0" max="100" step="1" value="' + esc(c.promo.rate) + '" /></div>' +
+      '<div class="form-field"><label for="cfgPromoType">할인 방식</label>' +
+      '<select class="select-input" id="cfgPromoType">' +
+      '<option value="rate"' + (c.promo.type !== 'amount' ? ' selected' : '') + '>정률 할인 (%)</option>' +
+      '<option value="amount"' + (c.promo.type === 'amount' ? ' selected' : '') + '>정액 할인 (원)</option>' +
+      '</select></div>' +
+      '<div class="form-field" id="cfgPromoRateField"' + (c.promo.type === 'amount' ? ' hidden' : '') + '><label for="cfgPromoRate">할인율 (%)</label>' +
+      '<input class="text-input" id="cfgPromoRate" type="number" min="1" max="100" step="1" value="' + esc(c.promo.rate) + '" /></div>' +
+      '<div class="form-field" id="cfgPromoAmountField"' + (c.promo.type === 'amount' ? '' : ' hidden') + '><label for="cfgPromoAmount">할인 금액 (원)</label>' +
+      '<input class="text-input" id="cfgPromoAmount" type="number" min="0" step="100" value="' + esc(c.promo.amount || 0) + '" /></div>' +
       '<div class="form-field"><label for="cfgPromoTarget">할인 대상</label>' +
       '<select class="select-input" id="cfgPromoTarget">' +
       '<option value="all"' + (c.promo.target === 'all' ? ' selected' : '') + '>분양 + 용품 전체</option>' +
@@ -1179,6 +1315,7 @@
     admin.tab = kind === 'gecko' ? 'geckos' : 'supplies';
     admin.editing = { kind: kind, id: null, pendingId: genId(kind === 'gecko' ? 'g' : 's') };
     resetFormImages();
+    admin.formOrderCode = { hash: '', plain: '' };
     admin.message = null;
     render();
   }
@@ -1194,6 +1331,7 @@
       dam: item.damImage ? { type: 'existing', path: item.damImage } : null
     };
     admin.pendingParent = '';
+    admin.formOrderCode = { hash: item.orderCodeHash || '', plain: '' };
     admin.message = null;
     render();
   }
@@ -1220,6 +1358,9 @@
 
     var geckoFields = null;
     var geckoCategories = [];
+    var orderCodeHash = '';
+    var orderDiscountType = 'none';
+    var orderDiscountValue = 0;
     if (kind === 'gecko') {
       var catNodes = document.querySelectorAll('#itemForm [data-gecko-cat]');
       for (var cn = 0; cn < catNodes.length; cn++) {
@@ -1238,6 +1379,27 @@
         return;
       }
       if (GECKO_STATUS.indexOf(status) < 0) status = '분양중';
+
+      orderCodeHash = admin.formOrderCode && admin.formOrderCode.hash ? String(admin.formOrderCode.hash) : '';
+      var ocTypeSel = byId('ocDiscountType');
+      var ocValInput = byId('ocDiscountValue');
+      var ocTypeRaw = ocTypeSel ? ocTypeSel.value : 'none';
+      if (['none', 'amount', 'rate'].indexOf(ocTypeRaw) < 0) ocTypeRaw = 'none';
+      if (!orderCodeHash && ocTypeRaw !== 'none') {
+        showItemError('전용 코드 할인을 설정하려면 먼저 전용 코드를 생성하거나 입력해 주세요.');
+        return;
+      }
+      if (orderCodeHash && ocTypeRaw !== 'none') {
+        var ocVal = Number(ocValInput ? ocValInput.value : 0);
+        if (ocTypeRaw === 'rate') {
+          if (!(ocVal > 0 && ocVal <= 100)) { showItemError('전용 코드 할인율을 1~100 사이 값으로 입력해 주세요.'); return; }
+        } else {
+          if (!(ocVal >= 1)) { showItemError('전용 코드 할인 금액을 1원 이상 입력해 주세요.'); return; }
+          if (ocVal > price) { showItemError('전용 코드 할인 금액은 분양가(' + fmt(price) + ') 이하로 입력해 주세요.'); return; }
+        }
+        orderDiscountType = ocTypeRaw;
+        orderDiscountValue = Math.round(ocVal);
+      }
     } else {
       if (SUPPLY_STATUS.indexOf(status) < 0) status = '판매중';
     }
@@ -1296,6 +1458,9 @@
         status: status,
         pinned: kind === 'gecko' ? !!(byId('fPinned') && byId('fPinned').checked) : false,
         price: Math.round(price),
+        orderCodeHash: kind === 'gecko' ? orderCodeHash : '',
+        orderDiscountType: kind === 'gecko' ? orderDiscountType : 'none',
+        orderDiscountValue: kind === 'gecko' ? orderDiscountValue : 0,
         images: imagePaths,
         options: options,
         description: desc,
@@ -1436,7 +1601,10 @@
     var methodsRaw = (byId('cfgMethods').value || '').trim();
     var methods = methodsRaw.split(',').map(function (s) { return s.trim(); }).filter(Boolean);
     var promoCode = (byId('cfgPromoCode').value || '').trim().toUpperCase();
-    var promoRate = Number(byId('cfgPromoRate').value);
+    var promoType = byId('cfgPromoType') ? byId('cfgPromoType').value : 'rate';
+    if (promoType !== 'amount') promoType = 'rate';
+    var promoRate = byId('cfgPromoRate') ? Number(byId('cfgPromoRate').value) : 0;
+    var promoAmount = byId('cfgPromoAmount') ? Number(byId('cfgPromoAmount').value) : 0;
     var promoTarget = byId('cfgPromoTarget').value;
     var promoLabel = (byId('cfgPromoLabel').value || '').trim();
     var promoEnabled = byId('cfgPromoEnabled').checked;
@@ -1453,7 +1621,11 @@
     if (!notice) { fail('입금자명 안내 문구를 입력해 주세요.'); return; }
     if (methods.length === 0) { fail('수령 방법을 하나 이상 입력해 주세요.'); return; }
     if (!promoCode) { fail('할인 코드를 입력하거나, 사용하지 않으려면 [할인 코드 사용]을 해제해 주세요.'); return; }
-    if (!(promoRate > 0 && promoRate <= 100)) { fail('할인율을 1~100 사이 값으로 입력해 주세요.'); return; }
+    if (promoType === 'rate') {
+      if (!(promoRate > 0 && promoRate <= 100)) { fail('할인율을 1~100 사이 값으로 입력해 주세요.'); return; }
+    } else {
+      if (!(promoAmount >= 1)) { fail('할인 금액을 1원 이상 입력해 주세요.'); return; }
+    }
     if (['all', 'gecko', 'supply'].indexOf(promoTarget) < 0) { fail('할인 대상을 선택해 주세요.'); return; }
     if (!(supplyFee >= 0)) { fail('용품 기본 배송료를 0원 이상으로 입력해 주세요.'); return; }
     if (!(supplyFree >= 0)) { fail('용품 무료배송 기준을 0원 이상으로 입력해 주세요.'); return; }
@@ -1466,9 +1638,12 @@
     newConfig.orderNotice = notice;
     newConfig.pickupNote = pickupNote;
     newConfig.deliveryMethods = methods;
+    var keepRate = (admin.config && admin.config.promo && admin.config.promo.rate > 0) ? admin.config.promo.rate : 10;
     newConfig.promo = {
       code: promoCode,
-      rate: Math.round(promoRate),
+      type: promoType,
+      rate: promoType === 'rate' ? Math.round(promoRate) : keepRate,
+      amount: promoType === 'amount' ? Math.round(promoAmount) : 0,
       target: promoTarget,
       enabled: promoEnabled,
       label: promoLabel || '톡방 멤버 할인'
@@ -1674,6 +1849,44 @@
         }
         return;
       }
+      if (action === 'gen-ordercode') {
+        generateAdminOrderCode();
+        return;
+      }
+      if (action === 'clear-ordercode') {
+        if (!window.confirm('이 개체의 전용 주문 코드를 해제할까요?\n해제하면 누구나 바로 장바구니에 담고 주문할 수 있게 됩니다. (저장해야 반영됩니다)')) return;
+        admin.formOrderCode = { hash: '', plain: '' };
+        renderOrderCodeBody();
+        toast('전용 코드를 해제했습니다. 저장해야 반영됩니다.');
+        return;
+      }
+      if (action === 'apply-ordercode') {
+        applyManualOrderCode();
+        return;
+      }
+      if (action === 'copy-ordercode') {
+        if (admin.formOrderCode && admin.formOrderCode.plain) {
+          window.MacApp.copyText(admin.formOrderCode.plain, '전용 코드가 복사되었습니다.');
+        }
+        return;
+      }
+      if (action === 'gen-promocode') {
+        var promoInput = byId('cfgPromoCode');
+        if (promoInput) {
+          promoInput.value = generatePromoCode();
+          toast('할인 코드를 생성했습니다. [설정 저장]을 눌러 반영해 주세요.');
+        }
+        return;
+      }
+      if (action === 'copy-promocode') {
+        var promoCopyInput = byId('cfgPromoCode');
+        if (promoCopyInput && promoCopyInput.value) {
+          window.MacApp.copyText(promoCopyInput.value.trim().toUpperCase(), '할인 코드가 복사되었습니다.');
+        } else {
+          toast('복사할 할인 코드가 없습니다.');
+        }
+        return;
+      }
     });
 
     container.addEventListener('submit', function (ev) {
@@ -1708,12 +1921,34 @@
           try { target.value = ''; } catch (e) { /* ignore */ }
         });
       }
+      if (target && target.id === 'ocDiscountType') {
+        var ocField = byId('ocDiscountValueField');
+        var ocLabel = byId('ocDiscountValueLabel');
+        var ocInput = byId('ocDiscountValue');
+        var isRate = target.value === 'rate';
+        if (ocField) ocField.hidden = target.value === 'none';
+        if (ocLabel) ocLabel.textContent = isRate ? '할인율 (%)' : '할인 금액 (원)';
+        if (ocInput) {
+          ocInput.placeholder = isRate ? '예: 10' : '예: 10000';
+          if (isRate) ocInput.setAttribute('max', '100'); else ocInput.removeAttribute('max');
+        }
+      }
+      if (target && target.id === 'cfgPromoType') {
+        var rateField = byId('cfgPromoRateField');
+        var amountField = byId('cfgPromoAmountField');
+        if (rateField) rateField.hidden = target.value === 'amount';
+        if (amountField) amountField.hidden = target.value !== 'amount';
+      }
     });
 
     container.addEventListener('keydown', function (ev) {
       if (ev.key === 'Enter' && ev.target && ev.target.id === 'morphCatInput') {
         ev.preventDefault();
         addMorphCategory();
+      }
+      if (ev.key === 'Enter' && ev.target && ev.target.id === 'ocManualInput') {
+        ev.preventDefault();
+        applyManualOrderCode();
       }
     });
   }
@@ -1762,6 +1997,28 @@
 
   window.MacAdmin = {
     mount: mount,
-    unmount: unmount
+    unmount: unmount,
+    /* 검증용(실제 GitHub에 저장하지 않고 관리자 화면 UI를 임시 데이터로 확인할 때) */
+    __setStateForTest: function (catalogRaw, configRaw, tab) {
+      admin.cfg = { owner: 'macalidonia', repo: 'macalidonia.github.io', branch: 'main', token: 'test-token-not-used', pinHash: null, pinSalt: null };
+      admin.catalog = window.MacApp.normalizeCatalog(catalogRaw);
+      admin.config = window.MacApp.normalizeConfig(configRaw);
+      admin.shas = { catalog: 'test-sha', config: 'test-sha' };
+      admin.connected = true;
+      admin.busy = false;
+      admin.editing = null;
+      admin.message = null;
+      admin.formOrderCode = { hash: '', plain: '' };
+      admin.view = 'dash';
+      if (tab) admin.tab = tab;
+      render();
+    },
+    __stateForTest: function () {
+      return {
+        tab: admin.tab,
+        editing: admin.editing,
+        formOrderCode: admin.formOrderCode
+      };
+    }
   };
 })();

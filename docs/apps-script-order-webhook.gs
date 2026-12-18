@@ -27,6 +27,8 @@
  * [시트 열 구성]
  * 접수시각 · 주문번호 · 주문자명 · 입금자명 · 연락처 · 수령방법 · 배송지 · 품목 · 옵션 · 수량 · 단가 · 금액
  * · 할인 코드 · 할인 금액 · 용품 배송비 · 분양 배송비 · 배송 상세 · 요청사항 · 주문 합계 · 상태
+ * (할인 코드·할인 금액은 '개체 전용 주문 코드 할인 + 전체 할인 코드 할인'을 합산한 값입니다.
+ *  항목별 전용 코드 할인은 order.itemDiscounts, 전체 할인 코드 할인은 order.promoDiscount에 담겨 옵니다.)
  * (예전 15열 구성의 시트는 첫 주문이 들어올 때 요청사항 앞에 5열을 자동으로 끼워 넣고 머리글을 새로 씁니다.)
  */
 
@@ -133,8 +135,13 @@ function doPost(e) {
         '\n[주문 상품]\n' + itemLines + '\n\n' +
         '[금액]\n' +
         '상품 합계: ' + formatWon_(money.goodsTotal) + '\n' +
-        (money.discountAmount > 0
-          ? '할인 (' + money.discountCode + (money.discountRate ? ' ' + money.discountRate + '%' : '') + '): -' + formatWon_(money.discountAmount) + '\n'
+        (money.itemDiscounts.length
+          ? money.itemDiscounts.map(function (d) {
+              return '전용 코드 할인 (' + d.name + (d.code ? ' · ' + d.code : '') + '): -' + formatWon_(d.amount);
+            }).join('\n') + '\n'
+          : '') +
+        (money.promoDiscountAmount > 0
+          ? '할인 (' + money.promoDiscountLabel + '): -' + formatWon_(money.promoDiscountAmount) + '\n'
           : '') +
         (money.suppliesFee !== '' ? '용품 배송비: ' + money.suppliesFeeText + '\n' : '') +
         (money.geckoFee !== '' ? '분양 배송비: ' + (money.geckoFee ? formatWon_(money.geckoFee) : '무료') + '\n' : '') +
@@ -211,6 +218,23 @@ function orderMoney_(order) {
   var discountAmount = Number(order.discountAmount) || 0;
   var discountCode = discountAmount > 0 ? String(order.discountCode || '') : '';
   var discountRate = Number(order.discountRate) || 0;
+  var itemDiscounts = Array.isArray(order.itemDiscounts) ? order.itemDiscounts.filter(function (d) {
+    return d && Number(d.amount) > 0;
+  }).map(function (d) {
+    return {
+      name: String(d.name || ''),
+      code: String(d.code || ''),
+      amount: Number(d.amount) || 0,
+      discountType: String(d.discountType || ''),
+      discountValue: Number(d.discountValue) || 0
+    };
+  }) : [];
+  var promoDiscountAmount = (order.promoDiscount && Number(order.promoDiscount.amount) > 0)
+    ? Number(order.promoDiscount.amount)
+    : Math.max(0, discountAmount - itemDiscounts.reduce(function (sum, d) { return sum + d.amount; }, 0));
+  var promoDiscountLabel = order.promoDiscount && order.promoDiscount.label
+    ? String(order.promoDiscount.label)
+    : (discountCode ? discountCode + (discountRate ? ' ' + discountRate + '%' : '') + ' 할인' : '');
 
   var hasSupplies = Number(order.supplyTotal) > 0;
   var suppliesFee = hasSupplies ? (Number(ss.fee) || 0) : '';
@@ -226,6 +250,9 @@ function orderMoney_(order) {
     discountCode: discountCode,
     discountRate: discountRate,
     discountAmount: discountAmount,
+    itemDiscounts: itemDiscounts,
+    promoDiscountAmount: promoDiscountAmount,
+    promoDiscountLabel: promoDiscountLabel,
     suppliesFee: suppliesFee,
     suppliesFeeText: suppliesFeeText,
     geckoFee: geckoFee,
