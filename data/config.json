@@ -24,8 +24,8 @@
     "label": "톡방 멤버 할인"
   },
   "morphCategories": [
-    "논릴리",
     "텐저린",
+    "논릴리",
     "아잔틱",
     "릴리",
     "세이블"
@@ -34,5 +34,5 @@
     "suppliesBaseFee": 3000,
     "suppliesFreeThreshold": 50000
   },
-  "updatedAt": "2026-12-18T03:23:31.643Z"
+  "updatedAt": "2026-12-18T03:31:47.159Z"
 }
