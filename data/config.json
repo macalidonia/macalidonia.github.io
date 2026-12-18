@@ -26,11 +26,12 @@
   "morphCategories": [
     "논릴리",
     "텐저린",
-    "아잔틱"
+    "아잔틱",
+    "릴리"
   ],
   "shipping": {
     "suppliesBaseFee": 3000,
     "suppliesFreeThreshold": 50000
   },
-  "updatedAt": "2026-12-18T03:23:14.015Z"
+  "updatedAt": "2026-12-18T03:23:25.837Z"
 }
