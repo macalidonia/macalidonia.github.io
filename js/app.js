@@ -1536,8 +1536,10 @@
       } else {
         html += '<div class="detail-code-box">' +
           '<p class="detail-code-title">전용 주문 코드가 필요한 개체입니다</p>' +
-          '<p class="detail-code-desc">사장님에게 받은 전용 코드를 입력하면 장바구니에 담을 수 있고' +
-          (itemDiscountText(item) ? ', 코드 적용 시 ' + escapeHtml(itemDiscountText(item)) + '이 적용됩니다.' : ' 있습니다.') + '</p>' +
+          '<p class="detail-code-desc">' +
+          (itemDiscountText(item)
+            ? '사장님에게 받은 전용 코드를 입력하면 장바구니에 담을 수 있고, 코드 적용 시 ' + escapeHtml(itemDiscountText(item)) + '이 적용됩니다.'
+            : '사장님에게 받은 전용 코드를 입력하면 장바구니에 담고 주문할 수 있습니다.') + '</p>' +
           '<div class="promo-row detail-code-row">' +
           '<input class="text-input" id="detailOrderCode" type="text" placeholder="전용 코드 입력 (예: MACAL-XXXX-XXXX)" autocapitalize="characters" autocomplete="off" spellcheck="false" />' +
           '<button class="btn btn-small btn-outline" type="button" id="detailCodeApply">코드 확인</button>' +
