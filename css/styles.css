@@ -3086,6 +3086,108 @@ button.detail-gallery-main {
   color: var(--charcoal-55);
 }
 
+/* 톡방 멤버 할인 — 오픈채팅방 링크 */
+.guide-openchat-link {
+  display: inline-flex;
+  align-items: center;
+  margin-top: 6px;
+  padding: 6px 12px;
+  border: 1px solid var(--forest-24);
+  border-radius: 999px;
+  background: var(--forest-08);
+  color: var(--forest);
+  font-size: 0.79rem;
+  font-weight: 600;
+  line-height: 1.4;
+  text-decoration: none;
+  word-break: keep-all;
+}
+
+.guide-openchat-link:hover,
+.guide-openchat-link:focus-visible {
+  background: var(--forest);
+  border-color: var(--forest);
+  color: var(--ivory);
+}
+
+/* 관리자 — 모프 카테고리 관리 */
+.morph-cat-list {
+  list-style: none;
+  margin: 10px 0 12px;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.morph-cat-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px 6px 13px;
+  border: 1px solid var(--forest-24);
+  border-radius: 999px;
+  background: var(--forest-04);
+  font-size: 0.82rem;
+  color: var(--forest);
+}
+
+.morph-cat-name {
+  font-weight: 600;
+}
+
+.morph-cat-count {
+  font-size: 0.74rem;
+  color: var(--charcoal-55);
+}
+
+.morph-cat-add {
+  display: flex;
+  gap: 8px;
+  align-items: stretch;
+}
+
+.morph-cat-add .text-input {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.morph-cat-add .btn {
+  flex-shrink: 0;
+}
+
+.cat-check-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 4px;
+}
+
+.cat-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 13px;
+  border: 1px solid var(--charcoal-55);
+  border-color: rgba(20, 28, 22, 0.18);
+  border-radius: 999px;
+  font-size: 0.82rem;
+  color: var(--charcoal-78);
+  cursor: pointer;
+}
+
+.cat-check input {
+  margin: 0;
+  accent-color: var(--forest);
+}
+
+.cat-check:has(input:checked) {
+  border-color: var(--forest);
+  background: var(--forest-08);
+  color: var(--forest);
+  font-weight: 600;
+}
+
 @media (min-width: 640px) {
   .carrier-cards {
     grid-template-columns: repeat(4, 1fr);
