@@ -601,7 +601,7 @@
       }
     }
     var v = item || (kind === 'gecko'
-      ? { name: '', morph: '', sex: '미구분', status: '분양중', hatchDate: '', weight: '', father: '', mother: '', price: '', options: [], description: '' }
+      ? { name: '', morph: '', sex: '미구분', status: '분양중', pinned: false, hatchDate: '', weight: '', father: '', mother: '', price: '', options: [], description: '' }
       : { name: '', status: '판매중', price: '', options: [], description: '' });
 
     var html = '<form id="itemForm" data-kind="' + kind + '" novalidate>' +
@@ -636,7 +636,8 @@
         '<div class="form-field"><label for="fMother">모개체</label>' +
         '<input class="text-input" id="fMother" type="text" value="' + esc(v.mother) + '" placeholder="예: 메리" /></div>' +
         '<div class="form-field"><label for="fStatus">분양 상태</label>' +
-        '<select class="select-input" id="fStatus">' + statusOptions('gecko', v.status) + '</select></div>';
+        '<select class="select-input" id="fStatus">' + statusOptions('gecko', v.status) + '</select></div>' +
+        '<div class="form-field"><label class="check-row" for="fPinned"><input type="checkbox" id="fPinned"' + (v.pinned ? ' checked' : '') + ' /> <span>상단 고정 <span style="font-weight:400;color:var(--charcoal-55);font-size:.74rem">(고객 분양 목록 맨 앞에 표시)</span></span></label></div>';
     } else {
       html += '<div class="form-field"><label for="fStatus">판매 상태</label>' +
         '<select class="select-input" id="fStatus">' + statusOptions('supply', v.status) + '</select></div>';
@@ -704,6 +705,7 @@
       var idx = statuses.indexOf(item.status);
       var nextStatus = statuses[(idx + 1) % statuses.length];
       var sub;
+      var pinned = kind === 'gecko' && item.pinned === true;
       if (kind === 'gecko') {
         sub = [item.morph, item.sex, item.hatchDate ? formatDateShort(item.hatchDate) : '', item.weight !== '' ? item.weight + 'g' : '', fmt(item.price)]
           .filter(Boolean).join(' · ');
@@ -713,13 +715,17 @@
         sub = fmt(item.price) + ' · ' + (item.options.length ? '옵션 ' + item.options.length + '개' : '옵션 없음') +
           (item.description ? ' · ' + item.description.slice(0, 26) : '');
       }
-      html += '<div class="admin-item">' +
+      html += '<div class="admin-item' + (pinned ? ' is-pinned' : '') + '">' +
         '<div class="admin-item-thumb">' + thumb + '</div>' +
         '<div class="admin-item-info">' +
-        '<div class="admin-item-name">' + esc(item.name) + ' <span class="admin-pill ' + badgeClass(item.status) + '">' + esc(item.status) + '</span></div>' +
+        '<div class="admin-item-name">' + esc(item.name) + ' <span class="admin-pill ' + badgeClass(item.status) + '">' + esc(item.status) + '</span>' +
+        (pinned ? ' <span class="admin-pill admin-pill-pin">상단 고정</span>' : '') + '</div>' +
         '<div class="admin-item-sub">' + esc(sub) + '</div>' +
         '</div>' +
         '<div class="admin-item-actions">' +
+        (kind === 'gecko'
+          ? '<button class="btn-tiny' + (pinned ? ' is-pinned' : '') + '" type="button" data-action="toggle-pin" data-kind="gecko" data-id="' + esc(item.id) + '" aria-pressed="' + (pinned ? 'true' : 'false') + '" title="' + (pinned ? '상단 고정 해제' : '고객 분양 목록 맨 앞에 고정') + '">' + (pinned ? '고정 해제' : '상단 고정') + '</button>'
+          : '') +
         '<button class="btn-tiny is-accent" type="button" data-action="quick-status" data-kind="' + kind + '" data-id="' + esc(item.id) + '" title="상태를 ' + esc(nextStatus) + '(으)로 바꾸기">→ ' + esc(nextStatus) + '</button>' +
         '<button class="btn-tiny" type="button" data-action="edit-item" data-kind="' + kind + '" data-id="' + esc(item.id) + '">수정</button>' +
         '<button class="btn-tiny is-danger" type="button" data-action="delete-item" data-kind="' + kind + '" data-id="' + esc(item.id) + '">삭제</button>' +
@@ -736,11 +742,17 @@
     if (!cats.length) {
       body = '<p class="form-hint" style="margin-top:0">아직 모프 카테고리가 없습니다. 아래에 첫 카테고리를 추가해 주세요.</p>';
     } else {
-      body = '<ul class="morph-cat-list">' + cats.map(function (cat) {
+      body = '<ul class="morph-cat-list">' + cats.map(function (cat, idx) {
         var count = (admin.catalog.geckos || []).filter(function (g) {
           return window.MacApp.morphCategoriesFor(g, cats).indexOf(cat) >= 0;
         }).length;
+        var isFirst = idx === 0;
+        var isLast = idx === cats.length - 1;
         return '<li class="morph-cat-item">' +
+          '<span class="morph-cat-move">' +
+          '<button class="icon-btn morph-move-btn" type="button" data-action="move-morph-category" data-name="' + esc(cat) + '" data-dir="-1" aria-label="' + esc(cat) + ' 카테고리 위로 이동" title="앞으로 (위로)"' + (isFirst || admin.busy ? ' disabled' : '') + '>↑</button>' +
+          '<button class="icon-btn morph-move-btn" type="button" data-action="move-morph-category" data-name="' + esc(cat) + '" data-dir="1" aria-label="' + esc(cat) + ' 카테고리 아래로 이동" title="뒤로 (아래로)"' + (isLast || admin.busy ? ' disabled' : '') + '>↓</button>' +
+          '</span>' +
           '<span class="morph-cat-name">' + esc(cat) + '</span>' +
           '<span class="morph-cat-count">' + count + '개체</span>' +
           '<button class="icon-btn" type="button" data-action="remove-morph-category" data-name="' + esc(cat) + '" aria-label="' + esc(cat) + ' 모프 카테고리 삭제">×</button>' +
@@ -749,7 +761,7 @@
     }
     return '<div class="admin-card" id="morphCategoryCard">' +
       '<h3 style="margin-bottom:4px">모프 카테고리</h3>' +
-      '<p class="form-hint" style="margin-top:0">고객 분양 목록 상단의 모프 필터 칩입니다. 이 순서대로 표시되며, 개체별로 해당 카테고리를 지정할 수 있습니다.</p>' +
+      '<p class="form-hint" style="margin-top:0">고객 분양 목록 상단의 모프 필터 칩입니다. <strong>↑·↓ 버튼</strong>으로 순서를 바꾸면 바꾼 순서 그대로 고객 화면에 반영되며, 개체별로 해당 카테고리를 지정할 수 있습니다.</p>' +
       body +
       '<div class="morph-cat-add">' +
       '<input class="text-input" id="morphCatInput" type="text" maxlength="20" placeholder="새 카테고리 (예: 릴리화이트)" autocapitalize="off" autocomplete="off" spellcheck="false" />' +
@@ -984,6 +996,34 @@
       admin.config.morphCategories = prev;
       admin.busy = false;
       flashAdmin('err', '모프 카테고리를 추가하지 못했습니다: ' + (err && err.message ? err.message : '오류'));
+    }
+  }
+
+  async function moveMorphCategory(name, dir) {
+    if (admin.busy || !name) return;
+    var cats = (admin.config && Array.isArray(admin.config.morphCategories)) ? admin.config.morphCategories : [];
+    var idx = cats.indexOf(name);
+    var target = idx + dir;
+    if (idx < 0 || target < 0 || target >= cats.length) return;
+    var prev = cats.slice();
+    var next = cats.slice();
+    next[idx] = cats[target];
+    next[target] = cats[idx];
+    admin.config.morphCategories = next;
+    admin.busy = true;
+    admin.message = null;
+    render();
+    try {
+      await saveConfig('Reorder morph categories: ' + next.join(' > '));
+      admin.busy = false;
+      admin.message = { type: 'ok', text: '모프 카테고리 순서를 바꿨습니다: ' + next.join(' · ') + ' — 고객 분양 목록 상단 필터에 이 순서대로 반영됩니다.' };
+      render();
+      toast('모프 카테고리 순서 변경 완료');
+    } catch (err) {
+      admin.config.morphCategories = prev;
+      admin.busy = false;
+      admin.message = { type: 'err', text: '모프 카테고리 순서를 바꾸지 못했습니다: ' + (err && err.message ? err.message : '오류') };
+      render();
     }
   }
 
@@ -1254,6 +1294,7 @@
         sireImage: kind === 'gecko' ? sireImage : '',
         damImage: kind === 'gecko' ? damImage : '',
         status: status,
+        pinned: kind === 'gecko' ? !!(byId('fPinned') && byId('fPinned').checked) : false,
         price: Math.round(price),
         images: imagePaths,
         options: options,
@@ -1349,6 +1390,29 @@
     } catch (err) {
       admin.busy = false;
       admin.message = { type: 'err', text: '상태를 바꾸지 못했습니다: ' + (err && err.message ? err.message : '오류') };
+      render();
+    }
+  }
+
+  async function togglePinned(kind, id) {
+    if (admin.busy || kind !== 'gecko') return;
+    var item = findItem(kind, id);
+    if (!item) return;
+    var prev = item.pinned === true;
+    admin.busy = true;
+    admin.message = null;
+    try {
+      item.pinned = !prev;
+      item.updatedAt = nowIso();
+      await saveCatalog((item.pinned ? 'Pin gecko to top: ' : 'Unpin gecko: ') + item.name);
+      admin.busy = false;
+      admin.message = { type: 'ok', text: '「' + item.name + '」 ' + (item.pinned ? '상단 고정했습니다. 고객 분양 목록 맨 앞에 표시됩니다.' : '상단 고정을 해제했습니다.') };
+      render();
+      toast(item.pinned ? '상단 고정 완료' : '상단 고정 해제 완료');
+    } catch (err) {
+      item.pinned = prev;
+      admin.busy = false;
+      admin.message = { type: 'err', text: '상단 고정 상태를 바꾸지 못했습니다: ' + (err && err.message ? err.message : '오류') };
       render();
     }
   }
@@ -1532,6 +1596,14 @@
       }
       if (action === 'remove-morph-category') {
         removeMorphCategory(el.getAttribute('data-name') || '');
+        return;
+      }
+      if (action === 'move-morph-category') {
+        moveMorphCategory(el.getAttribute('data-name') || '', Number(el.getAttribute('data-dir')));
+        return;
+      }
+      if (action === 'toggle-pin') {
+        togglePinned(el.getAttribute('data-kind') === 'gecko' ? 'gecko' : '', el.getAttribute('data-id'));
         return;
       }
       if (action === 'add-option-group') {

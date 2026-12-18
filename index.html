@@ -26,7 +26,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Gowun+Batang:wght@400;700&family=Marcellus&display=swap" />
   <link rel="stylesheet" crossorigin href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css" />
-  <link rel="stylesheet" href="css/styles.css?v=10" />
+  <link rel="stylesheet" href="css/styles.css?v=11" />
 </head>
 <body>
   <a class="skip-link" href="#main">본문 바로가기</a>
@@ -98,6 +98,15 @@
                 <button class="chip" type="button" data-status="분양완료">분양완료</button>
               </div>
               <div class="filter-chips filter-chips-morph" id="geckoMorphFilters" role="group" aria-label="모프 필터" hidden></div>
+              <div class="filter-sort">
+                <label class="filter-sort-label" for="geckoSort">정렬</label>
+                <select id="geckoSort" class="sort-select" aria-label="분양 개체 정렬">
+                  <option value="default">기본순</option>
+                  <option value="price-asc">가격 낮은순</option>
+                  <option value="price-desc">가격 높은순</option>
+                  <option value="hatch-desc">해칭 최신순</option>
+                </select>
+              </div>
             </div>
           </div>
           <div class="grid" id="geckoGrid" aria-live="polite"></div>
@@ -284,7 +293,7 @@
     <p class="lightbox-caption" id="lightboxCaption" hidden></p>
   </div>
 
-  <script src="js/app.js?v=6"></script>
-  <script src="js/admin.js?v=6"></script>
+  <script src="js/app.js?v=7"></script>
+  <script src="js/admin.js?v=7"></script>
 </body>
 </html>

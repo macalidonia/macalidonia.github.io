@@ -3193,3 +3193,129 @@ button.detail-gallery-main {
     grid-template-columns: repeat(4, 1fr);
   }
 }
+
+/* ---------------------------------------------------------
+   분양 정렬 · 모프 순서 이동 · 분양완료 가격 숨김 · 상단 고정
+   --------------------------------------------------------- */
+.filter-sort {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  max-width: 100%;
+}
+
+.filter-sort-label {
+  font-size: 0.76rem;
+  font-weight: 600;
+  color: var(--charcoal-68);
+  flex-shrink: 0;
+}
+
+.sort-select {
+  min-width: 0;
+  max-width: 100%;
+  border: 1px solid var(--forest-24);
+  border-radius: 999px;
+  background-color: var(--ivory);
+  color: var(--forest);
+  font-family: inherit;
+  font-size: 0.78rem;
+  font-weight: 600;
+  padding: 7px 12px;
+  line-height: 1.2;
+}
+
+.sort-select:focus-visible {
+  outline: 2px solid var(--forest);
+  outline-offset: 1px;
+}
+
+.card-price.is-sold,
+.detail-price.is-sold,
+.cart-item-price.is-sold {
+  color: var(--charcoal-55);
+}
+
+.morph-cat-item {
+  padding: 5px 6px 5px 7px;
+  gap: 6px;
+}
+
+.morph-cat-move {
+  display: inline-flex;
+  gap: 2px;
+  flex-shrink: 0;
+}
+
+.icon-btn.morph-move-btn {
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  font-size: 0.86rem;
+  font-weight: 700;
+  background: var(--ivory);
+  touch-action: manipulation;
+}
+
+.icon-btn.morph-move-btn:not(:disabled):hover {
+  background: var(--forest);
+  border-color: var(--forest);
+  color: var(--ivory);
+}
+
+.icon-btn:disabled {
+  opacity: 0.3;
+  cursor: default;
+  pointer-events: none;
+}
+
+.morph-cat-item > .icon-btn {
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  touch-action: manipulation;
+}
+
+.admin-pill.admin-pill-pin {
+  background: var(--amber);
+  color: var(--charcoal);
+}
+
+.btn-tiny.is-pinned {
+  background: var(--forest);
+  border-color: var(--forest);
+  color: var(--ivory);
+}
+
+.btn-tiny.is-pinned:hover {
+  background: var(--forest);
+  opacity: 0.88;
+}
+
+.admin-item.is-pinned {
+  border-color: var(--amber);
+  background: var(--amber-10);
+}
+
+@media (max-width: 639px) {
+  .admin-item {
+    flex-wrap: wrap;
+  }
+
+  .admin-item-actions {
+    width: 100%;
+    justify-content: flex-end;
+  }
+
+  .filter-stack {
+    width: 100%;
+  }
+
+  .filter-sort {
+    width: 100%;
+  }
+
+  .sort-select {
+    flex: 1 1 auto;
+  }
+}

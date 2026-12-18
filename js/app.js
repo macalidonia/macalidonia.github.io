@@ -45,6 +45,7 @@
     cart: [],
     geckoFilter: 'all',
     geckoMorphFilter: 'all',
+    geckoSort: 'default',
     detailImages: [],
     detailIndex: 0,
     lightbox: null,
@@ -200,6 +201,7 @@
       sireImage: safeUrl(item.sireImage),
       damImage: safeUrl(item.damImage),
       status: String(item.status || (kind === 'gecko' ? '분양중' : '판매중')),
+      pinned: kind === 'gecko' ? item.pinned === true : false,
       price: toNumber(item.price),
       images: images,
       options: normalizeOptions(item.options),
@@ -299,6 +301,54 @@
     if (!item) return false;
     if (kind === 'gecko') return item.status === '분양중';
     return item.status !== '품절';
+  }
+
+  /* 분양완료 개체는 고객 화면에서 가격을 노출하지 않는다 (관리자 화면·catalog.json 값은 유지) */
+  function isSoldGecko(item) {
+    return !!item && item.status === '분양완료';
+  }
+
+  /* 공개 분양 목록 정렬
+     - default: 상단 고정(pinned) 개체가 맨 앞(고정끼리는 최신 등록순), 나머지는 기존 순서
+     - price-asc / price-desc: 가격이 공개되는 개체(분양중·예약중)를 실제 가격순으로,
+       분양완료 개체는 가격이 비공개이므로 항상 맨 뒤로(원래 순서 유지)
+     - hatch-desc: 해칭일 최신순(해칭일 없는 개체는 뒤로) */
+  function sortGeckosForPublic(list, mode) {
+    var entries = list.map(function (item, idx) { return { item: item, idx: idx }; });
+    if (mode === 'price-asc' || mode === 'price-desc') {
+      return entries.sort(function (a, b) {
+        var sa = isSoldGecko(a.item) ? 1 : 0;
+        var sb = isSoldGecko(b.item) ? 1 : 0;
+        if (sa !== sb) return sa - sb;
+        if (sa === 0) {
+          var diff = toNumber(a.item.price) - toNumber(b.item.price);
+          if (diff !== 0) return mode === 'price-asc' ? diff : -diff;
+        }
+        return a.idx - b.idx;
+      }).map(function (entry) { return entry.item; });
+    }
+    if (mode === 'hatch-desc') {
+      return entries.sort(function (a, b) {
+        var ha = String(a.item.hatchDate || '');
+        var hb = String(b.item.hatchDate || '');
+        if (!ha && !hb) return a.idx - b.idx;
+        if (!ha) return 1;
+        if (!hb) return -1;
+        if (ha !== hb) return ha < hb ? 1 : -1;
+        return a.idx - b.idx;
+      }).map(function (entry) { return entry.item; });
+    }
+    return entries.sort(function (a, b) {
+      var pa = a.item.pinned === true ? 0 : 1;
+      var pb = b.item.pinned === true ? 0 : 1;
+      if (pa !== pb) return pa - pb;
+      if (pa === 0) {
+        var ta = String(a.item.createdAt || '');
+        var tb = String(b.item.createdAt || '');
+        if (ta !== tb) return ta < tb ? 1 : -1;
+      }
+      return a.idx - b.idx;
+    }).map(function (entry) { return entry.item; });
   }
 
   function badgeClass(status) {
@@ -432,6 +482,7 @@
       id: cartLine.id,
       qty: qty,
       name: item.name,
+      status: item.status,
       morph: item.morph,
       image: item.images && item.images.length ? item.images[0] : '',
       unitPrice: unitPrice,
@@ -841,7 +892,7 @@
       '<p class="card-morph">' + escapeHtml(item.morph || '크레스티드 게코') + '</p>' +
       '<h3 class="card-name">' + escapeHtml(item.name) + '</h3>' +
       '<div class="card-meta">' + meta.join('') + '</div>' +
-      '<p class="card-price">' + escapeHtml(formatPrice(item.price)) + '</p>' +
+      '<p class="card-price' + (isSoldGecko(item) ? ' is-sold' : '') + '">' + escapeHtml(isSoldGecko(item) ? '분양 완료' : formatPrice(item.price)) + '</p>' +
       '</div>' +
       '</article>';
   }
@@ -937,7 +988,7 @@
       grid.innerHTML = emptyGeckoHtml(true);
       return;
     }
-    grid.innerHTML = filtered.map(geckoCardHtml).join('');
+    grid.innerHTML = sortGeckosForPublic(filtered, state.geckoSort).map(geckoCardHtml).join('');
   }
 
   function renderSupplies() {
@@ -1157,6 +1208,7 @@
     state.detailImages = item.images.slice();
     state.detailIndex = 0;
     var purchasable = isPurchasable(kind, item);
+    var soldGecko = kind === 'gecko' && isSoldGecko(item);
     var html = '<div class="detail">' + detailGalleryHtml(item);
 
     html += '<div class="detail-top">' +
@@ -1164,7 +1216,7 @@
       (kind === 'gecko' && item.morph ? '<span class="detail-morph">' + escapeHtml(item.morph) + '</span>' : '<span class="detail-morph">렙타일 용품</span>') +
       '</div>';
     html += '<h2 class="detail-name" id="modalTitle">' + escapeHtml(item.name) + '</h2>';
-    html += '<p class="detail-price">' + escapeHtml(formatPrice(item.price)) + '</p>';
+    html += '<p class="detail-price' + (soldGecko ? ' is-sold' : '') + '">' + escapeHtml(soldGecko ? '분양 완료' : formatPrice(item.price)) + '</p>';
 
     if (kind === 'gecko') {
       var age = calcAge(item.hatchDate);
@@ -1188,7 +1240,7 @@
       html += '<div class="detail-desc">' + escapeHtml(item.description) + '</div>';
     }
 
-    item.options.forEach(function (group, gIdx) {
+    if (!soldGecko) item.options.forEach(function (group, gIdx) {
       html += '<div class="option-group">' +
         '<label class="option-label" for="opt_' + gIdx + '">' + escapeHtml(group.name) + (group.required ? '<span class="req">*</span>' : '') + '</label>' +
         '<select class="select-input" id="opt_' + gIdx + '" data-option-group="' + gIdx + '">' +
@@ -1314,7 +1366,9 @@
         '<p class="cart-item-name">' + escapeHtml(line.name) + '</p>' +
         (line.optionsText ? '<p class="cart-item-opts">' + escapeHtml(line.optionsText) + '</p>' : '') +
         (line.available ? '' : '<p class="cart-item-opts">현재 구매할 수 없는 상품입니다. 삭제 후 다시 담아 주세요.</p>') +
-        '<p class="cart-item-price">' + escapeHtml(formatPrice(line.lineTotal)) + (line.qty > 1 ? ' <span style="font-weight:500;color:var(--charcoal-55)">(' + escapeHtml(formatPrice(line.unitPrice)) + ' × ' + line.qty + ')</span>' : '') + '</p>' +
+        (line.kind === 'gecko' && line.status === '분양완료'
+          ? '<p class="cart-item-price is-sold">분양 완료</p>'
+          : '<p class="cart-item-price">' + escapeHtml(formatPrice(line.lineTotal)) + (line.qty > 1 ? ' <span style="font-weight:500;color:var(--charcoal-55)">(' + escapeHtml(formatPrice(line.unitPrice)) + ' × ' + line.qty + ')</span>' : '') + '</p>') +
         '</div>' +
         '<div class="cart-item-side">' +
         (line.kind === 'supply'
@@ -2156,6 +2210,14 @@
       if (target.id === 'lightbox') {
         closeLightbox();
         return;
+      }
+    });
+
+    document.addEventListener('change', function (ev) {
+      var target = ev.target;
+      if (target && target.id === 'geckoSort') {
+        state.geckoSort = target.value || 'default';
+        renderGeckos();
       }
     });
 
