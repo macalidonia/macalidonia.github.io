@@ -3653,3 +3653,233 @@ button.detail-gallery-main {
     text-align: left;
   }
 }
+
+/* =========================================================
+   관리자 할인 코드 목록 · PIN 암호화 (2026-12-19)
+   ========================================================= */
+.code-unlock-box {
+  margin-top: 12px;
+  padding: 12px 13px;
+  border: 1px dashed var(--forest-24);
+  border-radius: 12px;
+  background: var(--forest-04);
+}
+
+.code-unlock-title {
+  margin: 0;
+  font-size: 0.88rem;
+  font-weight: 800;
+  color: var(--charcoal);
+}
+
+.code-unlock-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.code-unlock-row .text-input {
+  flex: 1 1 120px;
+  min-width: 0;
+}
+
+.code-unlock-row .btn {
+  flex: 0 0 auto;
+}
+
+#codeUnlockError {
+  margin-top: 6px;
+}
+
+.codes-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.codes-head-actions {
+  flex-shrink: 0;
+}
+
+.code-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.code-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 11px 12px;
+  border: 1px solid var(--forest-14);
+  border-radius: 12px;
+  background: rgba(247, 246, 242, 0.7);
+}
+
+.code-row.is-promo {
+  border-left: 3px solid var(--amber);
+}
+
+.code-row-main {
+  flex: 1;
+  min-width: 0;
+}
+
+.code-row-title {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 0.9rem;
+  font-weight: 700;
+  color: var(--charcoal);
+}
+
+.code-target {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 100%;
+}
+
+.code-plain-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+  margin-top: 5px;
+}
+
+.code-plain {
+  display: inline-block;
+  padding: 5px 9px;
+  border-radius: 8px;
+  border: 1px solid var(--forest-14);
+  background: var(--ivory);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.88rem;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  color: var(--charcoal);
+  word-break: break-all;
+  user-select: all;
+}
+
+.code-plain.is-missing {
+  font-family: inherit;
+  font-size: 0.76rem;
+  font-weight: 600;
+  letter-spacing: 0;
+  color: var(--charcoal-55);
+  border-style: dashed;
+}
+
+.code-discount-tag {
+  display: inline-block;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--amber-16);
+  color: var(--charcoal);
+  font-size: 0.74rem;
+  font-weight: 800;
+  white-space: nowrap;
+}
+
+.code-row-meta {
+  margin-top: 4px;
+  font-size: 0.72rem;
+  color: var(--charcoal-55);
+  line-height: 1.5;
+}
+
+.code-row-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  flex-shrink: 0;
+}
+
+.code-row-actions .btn-tiny {
+  min-width: 52px;
+}
+
+.btn-tiny:disabled {
+  opacity: 0.4;
+  cursor: default;
+  pointer-events: none;
+}
+
+.code-empty {
+  margin: 10px 0 0;
+  padding: 14px 12px;
+  border: 1px dashed var(--forest-14);
+  border-radius: 10px;
+  text-align: center;
+  font-size: 0.82rem;
+  color: var(--charcoal-55);
+}
+
+.code-add-box {
+  margin-top: 14px;
+  padding: 12px 13px;
+  border-radius: 12px;
+  background: var(--forest-04);
+  border: 1px solid var(--forest-14);
+}
+
+.code-add-title {
+  margin: 0 0 6px;
+  font-size: 0.86rem;
+  font-weight: 700;
+  color: var(--charcoal);
+}
+
+.code-add-box .admin-form-grid {
+  grid-template-columns: 1fr;
+}
+
+.oc-pin-warn {
+  margin-top: 8px;
+  padding: 8px 10px;
+  border-radius: 9px;
+  background: var(--amber-10);
+  border: 1px solid var(--amber);
+  font-size: 0.78rem;
+  line-height: 1.5;
+  color: var(--charcoal);
+}
+
+@media (min-width: 640px) {
+  .code-add-box .admin-form-grid {
+    grid-template-columns: 1fr 1fr;
+  }
+}
+
+@media (max-width: 639px) {
+  .code-row {
+    flex-wrap: wrap;
+  }
+
+  .code-row-actions {
+    flex-direction: row;
+    width: 100%;
+    justify-content: flex-end;
+  }
+
+  .code-row-actions .btn-tiny {
+    flex: 1 1 auto;
+  }
+
+  .code-unlock-row .text-input {
+    flex: 1 1 100%;
+  }
+
+  .code-unlock-row .btn {
+    flex: 1 1 auto;
+  }
+}
