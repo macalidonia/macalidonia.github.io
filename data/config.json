@@ -25,12 +25,11 @@
   },
   "morphCategories": [
     "논릴리",
-    "텐저린",
-    "화이트스팟"
+    "텐저린"
   ],
   "shipping": {
     "suppliesBaseFee": 3000,
     "suppliesFreeThreshold": 50000
   },
-  "updatedAt": "2026-12-18T03:23:02.735Z"
+  "updatedAt": "2026-12-18T03:23:05.418Z"
 }
