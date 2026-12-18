@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updatedAt": "2026-12-18T03:14:11.923Z",
+  "updatedAt": "2026-12-18T03:14:15.302Z",
   "geckos": [
     {
       "id": "gmxsdrqjsuvl9",
@@ -13,7 +13,7 @@
       "mother": "야누스 (100헷아잔틱)",
       "sireImage": "",
       "damImage": "",
-      "status": "예약중",
+      "status": "분양완료",
       "price": 800000,
       "images": [
         "images/gmxsdrqjsuvl9-1797563641485-0.jpg",
@@ -22,7 +22,7 @@
       "options": [],
       "description": "",
       "createdAt": "2026-12-18T03:14:05.627Z",
-      "updatedAt": "2026-12-18T03:14:11.923Z"
+      "updatedAt": "2026-12-18T03:14:15.302Z"
     },
     {
       "id": "gmxrm2d1jpdip",
