@@ -29,12 +29,11 @@
     "노멀",
     "드리피",
     "화이트스팟",
-    "화이트크라운",
-    "테스트"
+    "화이트크라운"
   ],
   "shipping": {
     "suppliesBaseFee": 3000,
     "suppliesFreeThreshold": 50000
   },
-  "updatedAt": "2026-12-18T02:43:45.656Z"
+  "updatedAt": "2026-12-18T02:44:01.629Z"
 }
