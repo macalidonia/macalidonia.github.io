@@ -26,7 +26,6 @@
   "morphCategories": [
     "논릴리",
     "텐저린",
-    "노멀",
     "드리피",
     "화이트스팟"
   ],
@@ -34,5 +33,5 @@
     "suppliesBaseFee": 3000,
     "suppliesFreeThreshold": 50000
   },
-  "updatedAt": "2026-12-18T03:22:52.365Z"
+  "updatedAt": "2026-12-18T03:22:59.758Z"
 }
