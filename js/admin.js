@@ -846,7 +846,7 @@
         '<div class="admin-item-info">' +
         '<div class="admin-item-name">' + esc(item.name) + ' <span class="admin-pill ' + badgeClass(item.status) + '">' + esc(item.status) + '</span>' +
         (pinned ? ' <span class="admin-pill admin-pill-pin">상단 고정</span>' : '') +
-        (kind === 'gecko' && item.orderCodeHash ? ' <span class="admin-pill admin-pill-code">전용코드</span>' : '') + '</div>'
+        (kind === 'gecko' && item.orderCodeHash ? ' <span class="admin-pill admin-pill-code">전용코드</span>' : '') + '</div>' +
         '<div class="admin-item-sub">' + esc(sub) + '</div>' +
         '</div>' +
         '<div class="admin-item-actions">' +
