@@ -26,12 +26,13 @@
     deliveryMethods: ['직접 수령', '택배 발송'],
     pickupNote: '직접 수령 장소·시간은 입금 확인 후 오픈채팅으로 안내드립니다.',
     promo: {
-      code: 'MACAL10',
+      code: '',
       rate: 10,
       target: 'all',
       enabled: true,
       label: '톡방 멤버 할인'
     },
+    morphCategories: [],
     shipping: {
       suppliesBaseFee: 3000,
       suppliesFreeThreshold: 50000
@@ -148,6 +149,37 @@
     return out;
   }
 
+  function normalizeCategoryList(value) {
+    var source = [];
+    if (Array.isArray(value)) source = value;
+    else if (typeof value === 'string') source = value.split(',');
+    var out = [];
+    source.forEach(function (v) {
+      var name = String(v == null ? '' : v).trim();
+      if (!name || out.indexOf(name) >= 0) return;
+      out.push(name);
+    });
+    return out;
+  }
+
+  /* 모프 문자열을 단어 단위로 나눠 카테고리와 매칭 (기존 개체 호환용) */
+  function deriveMorphCategories(morph, categories) {
+    var text = String(morph || '').trim();
+    if (!text) return [];
+    var tokens = text.split(/[\s,\/·|]+/).filter(Boolean);
+    return (categories || []).filter(function (cat) {
+      if (!cat) return false;
+      if (tokens.indexOf(cat) >= 0) return true;
+      return cat.indexOf(' ') >= 0 && text.indexOf(cat) >= 0;
+    });
+  }
+
+  function morphCategoriesFor(gecko, categories) {
+    var explicit = normalizeCategoryList(gecko && gecko.categories);
+    if (explicit.length) return explicit;
+    return deriveMorphCategories(gecko && gecko.morph, categories || []);
+  }
+
   function normalizeItem(kind, raw) {
     var item = raw && typeof raw === 'object' ? raw : {};
     var images = Array.isArray(item.images)
@@ -157,6 +189,9 @@
       id: String(item.id || ''),
       name: String(item.name || '').trim(),
       morph: String(item.morph || '').trim(),
+      categories: kind === 'gecko'
+        ? normalizeCategoryList(item.categories && item.categories.length ? item.categories : item.morphCategory)
+        : [],
       sex: ['미구분', '암컷', '수컷'].indexOf(item.sex) >= 0 ? item.sex : '미구분',
       hatchDate: String(item.hatchDate || '').trim(),
       weight: item.weight === '' || item.weight == null ? '' : String(item.weight),
@@ -215,6 +250,7 @@
     if (!String(cfg.orderNotice || '').trim()) cfg.orderNotice = DEFAULT_CONFIG.orderNotice;
     cfg.promo = normalizePromo(src.promo);
     cfg.shipping = normalizeShippingConfig(src.shipping);
+    cfg.morphCategories = normalizeCategoryList(src.morphCategories);
     return cfg;
   }
 
@@ -748,7 +784,7 @@
     set('guideBankHolder', bank.accountHolder);
     set('guideNotice', cfg.orderNotice);
     set('guidePickupNote', cfg.pickupNote);
-    ['guideOpenChat', 'footerOpenChat'].forEach(function (id) {
+    ['guideOpenChat', 'footerOpenChat', 'guidePromoChat'].forEach(function (id) {
       var el = byId(id);
       if (el) el.href = cfg.openChatUrl;
     });
@@ -833,8 +869,11 @@
       '</article>';
   }
 
-  /* ---------- 모프 필터 ---------- */
+  /* ---------- 모프 카테고리 필터 ---------- */
   function geckoMorphList() {
+    var configured = state.config && Array.isArray(state.config.morphCategories) ? state.config.morphCategories : [];
+    if (configured.length) return configured.slice();
+    /* 관리자가 카테고리를 모두 지운 경우: 등록된 개체의 모프 값으로 대체 */
     var seen = {};
     var list = [];
     (state.catalog.geckos || []).forEach(function (g) {
@@ -845,6 +884,10 @@
     });
     list.sort(function (a, b) { return a.localeCompare(b, 'ko'); });
     return list;
+  }
+
+  function currentMorphCategories() {
+    return state.config && Array.isArray(state.config.morphCategories) ? state.config.morphCategories : [];
   }
 
   function renderGeckoMorphFilters() {
@@ -860,7 +903,7 @@
     if (state.geckoMorphFilter !== 'all' && morphs.indexOf(state.geckoMorphFilter) < 0) {
       state.geckoMorphFilter = 'all';
     }
-    var html = '<button class="chip' + (state.geckoMorphFilter === 'all' ? ' is-active' : '') + '" type="button" data-morph="all">전체 모프</button>';
+    var html = '<button class="chip' + (state.geckoMorphFilter === 'all' ? ' is-active' : '') + '" type="button" data-morph="all">전체</button>';
     morphs.forEach(function (morph) {
       html += '<button class="chip' + (state.geckoMorphFilter === morph ? ' is-active' : '') + '" type="button" data-morph="' + escapeHtml(morph) + '">' + escapeHtml(morph) + '</button>';
     });
@@ -887,7 +930,7 @@
     }
     var filtered = all.filter(function (g) {
       if (state.geckoFilter !== 'all' && g.status !== state.geckoFilter) return false;
-      if (state.geckoMorphFilter !== 'all' && String(g.morph || '').trim() !== state.geckoMorphFilter) return false;
+      if (state.geckoMorphFilter !== 'all' && morphCategoriesFor(g, currentMorphCategories()).indexOf(state.geckoMorphFilter) < 0) return false;
       return true;
     });
     if (filtered.length === 0) {
@@ -2167,6 +2210,9 @@
     formatPrice: formatPrice,
     normalizeConfig: normalizeConfig,
     normalizeCatalog: normalizeCatalog,
+    normalizeCategoryList: normalizeCategoryList,
+    deriveMorphCategories: deriveMorphCategories,
+    morphCategoriesFor: morphCategoriesFor,
     isWebhookConfigured: isWebhookConfigured,
     refreshData: loadData,
     accountSummary: accountSummary,
