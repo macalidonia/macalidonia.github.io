@@ -1,12 +1,11 @@
 {
   "version": 1,
-  "updatedAt": "2026-12-18T03:33:19.859Z",
+  "updatedAt": "2026-12-18T03:15:45.604Z",
   "geckos": [
     {
       "id": "gmxsdrqjsuvl9",
       "name": "밀키웨이",
       "morph": "아잔틱 핀타입",
-      "categories": [],
       "sex": "미구분",
       "hatchDate": "2026-10-11",
       "weight": "2",
@@ -15,7 +14,6 @@
       "sireImage": "",
       "damImage": "",
       "status": "분양완료",
-      "pinned": false,
       "price": 80000,
       "images": [
         "images/gmxsdrqjsuvl9-1797563641485-0.jpg",
@@ -30,7 +28,6 @@
       "id": "gmxrm2d1jpdip",
       "name": "슈팅스타",
       "morph": "노멀 텐저린 드리피 화이트스팟 화이트크라운",
-      "categories": [],
       "sex": "암컷",
       "hatchDate": "2026-05-15",
       "weight": "12",
@@ -39,7 +36,6 @@
       "sireImage": "",
       "damImage": "images/gmxrm2d1jpdip-dam-1797519007940.jpg",
       "status": "분양중",
-      "pinned": false,
       "price": 200000,
       "images": [
         "images/gmxrm2d1jpdip-1797515493183-0.jpg",
@@ -55,7 +51,6 @@
       "id": "gmxrkaaqy26r0",
       "name": "크림이",
       "morph": "논릴리 노멀 드리피 화이트스팟",
-      "categories": [],
       "sex": "암컷",
       "hatchDate": "2026-03-08",
       "weight": "17",
@@ -64,7 +59,6 @@
       "sireImage": "images/gmxrkaaqy26r0-sire-1797516139002.jpg",
       "damImage": "images/gmxrkaaqy26r0-dam-1797516141230.jpg",
       "status": "분양중",
-      "pinned": true,
       "price": 100000,
       "images": [
         "images/gmxrkaaqy26r0-1797513930833-0.jpg",
@@ -74,7 +68,7 @@
       "options": [],
       "description": "[크림이‘s 매력포인트]\n✔️밥 잘먹고 핸들링을 잘해요\n\n[크림이‘s 브리딩포인트]\n✔️풀커리지급의 높은 커버리지의 암컷으로 브리딩그룹에서 올라운더의 역할을 해줄것으로 기대됩니다!\n\n[사육 및 컨디션 메모]\n현재 판게아 인섹트·판게아 무화과 슈푸를 주식으로 급여하고 있습니다.\n\n탈피 주기가 일정하고 깔끔하게 벗습니다.\n발가락과 꼬리 상태 모두 깔끔합니다.\n\n사육방에서 온도 24~26도 습도 45~70% 환경으로 안정적으로 성장 중인 개체입니다.",
       "createdAt": "2026-12-17T13:25:37.945Z",
-      "updatedAt": "2026-12-18T03:33:19.859Z"
+      "updatedAt": "2026-12-17T14:02:23.145Z"
     }
   ],
   "supplies": []
