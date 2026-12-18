@@ -36,6 +36,7 @@
       enabled: true,
       label: '톡방 멤버 할인'
     },
+    promoCodes: [],
     morphCategories: [],
     shipping: {
       suppliesBaseFee: 3000,
@@ -345,7 +346,8 @@
     if (!/^https?:\/\//i.test(String(cfg.openChatUrl || ''))) cfg.openChatUrl = DEFAULT_CONFIG.openChatUrl;
     if (!/^https?:\/\//i.test(String(cfg.directChatUrl || ''))) cfg.directChatUrl = DEFAULT_CONFIG.directChatUrl;
     if (!String(cfg.orderNotice || '').trim()) cfg.orderNotice = DEFAULT_CONFIG.orderNotice;
-    cfg.promo = normalizePromo(src.promo);
+    cfg.promoCodes = normalizePromoCodes(src);
+    cfg.promo = primaryPromoConfig(cfg.promoCodes);
     cfg.shipping = normalizeShippingConfig(src.shipping);
     cfg.morphCategories = normalizeCategoryList(src.morphCategories);
     return cfg;
@@ -369,6 +371,67 @@
       target: target,
       enabled: p.enabled !== false,
       label: String(p.label || DEFAULT_CONFIG.promo.label).trim() || DEFAULT_CONFIG.promo.label
+    };
+  }
+
+  /* 일반 할인 코드 목록: config.promoCodes 배열을 우선 사용하고, 없으면 기존 단일 promo를 1개 항목으로 변환한다 */
+  function normalizePromoEntry(raw) {
+    var p = raw && typeof raw === 'object' ? raw : {};
+    var code = String(p.code || '').trim().toUpperCase();
+    if (!code) return null;
+    var base = normalizePromo(p);
+    var id = String(p.id || ('promo-' + code.toLowerCase())).trim() || ('promo-' + code.toLowerCase());
+    return {
+      id: id,
+      code: code,
+      type: base.type,
+      rate: base.rate,
+      amount: base.amount,
+      target: base.target,
+      enabled: base.enabled,
+      label: base.label,
+      createdAt: String(p.createdAt || '').trim()
+    };
+  }
+
+  function normalizePromoCodes(src) {
+    var s = src && typeof src === 'object' ? src : {};
+    var list = [];
+    if (Array.isArray(s.promoCodes)) {
+      s.promoCodes.forEach(function (raw) {
+        var entry = normalizePromoEntry(raw);
+        if (entry) list.push(entry);
+      });
+    } else if (s.promo && String(s.promo.code || '').trim()) {
+      var legacy = normalizePromoEntry(s.promo);
+      if (legacy) list.push(legacy);
+    }
+    var seen = {};
+    return list.filter(function (p) {
+      if (seen[p.code]) return false;
+      seen[p.code] = true;
+      return true;
+    });
+  }
+
+  /* 기존 단일 promo 소비처 호환용: 사용 중인 첫 코드를 대표 promo로 유지 */
+  function primaryPromoConfig(codes) {
+    if (!codes || !codes.length) {
+      return { code: '', type: 'rate', rate: 10, amount: 0, target: 'all', enabled: false, label: '톡방 멤버 할인' };
+    }
+    var picked = null;
+    for (var i = 0; i < codes.length; i++) {
+      if (codes[i].enabled) { picked = codes[i]; break; }
+    }
+    if (!picked) picked = codes[0];
+    return {
+      code: picked.code,
+      type: picked.type,
+      rate: picked.rate,
+      amount: picked.amount,
+      target: picked.target,
+      enabled: picked.enabled,
+      label: picked.label
     };
   }
 
@@ -689,11 +752,24 @@
     }
   }
 
+  function findPromoByCode(code) {
+    var given = String(code == null ? '' : code).trim().toUpperCase();
+    if (!given) return null;
+    var list = (state.config && Array.isArray(state.config.promoCodes)) ? state.config.promoCodes : [];
+    for (var i = 0; i < list.length; i++) {
+      if (list[i].enabled && String(list[i].code).toUpperCase() === given) return list[i];
+    }
+    return null;
+  }
+
+  function activePromo() {
+    var found = (state.promo && state.promo.valid) ? findPromoByCode(state.promo.code) : null;
+    if (found) return found;
+    return (state.config && state.config.promo) ? state.config.promo : DEFAULT_CONFIG.promo;
+  }
+
   function isPromoValid(code) {
-    var promo = state.config && state.config.promo ? state.config.promo : DEFAULT_CONFIG.promo;
-    var given = String(code || '').trim().toUpperCase();
-    if (!given || !promo.enabled || !promo.code) return false;
-    return given === String(promo.code).toUpperCase();
+    return !!findPromoByCode(code);
   }
 
   function applyPromoCode(code) {
@@ -838,7 +914,7 @@
     var itemDisc = (kind === 'gecko' && !locked) ? itemDiscountFor(item, base) : 0;
     var promoDisc = 0;
     var promoText = '';
-    var promo = state.config && state.config.promo ? state.config.promo : DEFAULT_CONFIG.promo;
+    var promo = activePromo();
     if (!locked && itemDisc === 0 && state.promo.valid && promo.enabled) {
       var inTarget = promo.target === 'all' || (promo.target === 'gecko' && kind === 'gecko') || (promo.target === 'supply' && kind === 'supply');
       if (inTarget) {
@@ -914,9 +990,9 @@
 
   /* 일반 프로모션 할인은 '전용 코드 할인이 적용된 개체'를 제외한 금액에만 적용한다(중복 할인 방지) */
   function discountInfo(lines) {
-    var promo = state.config && state.config.promo ? state.config.promo : DEFAULT_CONFIG.promo;
+    var promo = activePromo();
     var totals = goodsTotals(lines);
-    var none = { applied: false, code: '', type: promo.type, rate: promo.rate, amount: 0, base: 0, targetLabel: promoTargetLabel(promo), label: '' };
+    var none = { applied: false, code: '', type: promo.type, rate: promo.rate, amount: 0, base: 0, target: promo.target, targetLabel: promoTargetLabel(promo), label: '' };
     if (!state.promo.valid || !promo.enabled) return none;
     var base = 0;
     var targetLabel = promoTargetLabel(promo);
@@ -941,6 +1017,7 @@
       rate: promo.rate,
       amount: amount,
       base: base,
+      target: promo.target,
       targetLabel: targetLabel,
       label: promo.code + ' ' + promoSummaryText(promo)
     };
@@ -1762,11 +1839,12 @@
       summaryRows += '<p class="cart-discount-summary">정상가 ' + escapeHtml(formatPrice(totals.goodsTotal)) + ' → 할인가 ' + escapeHtml(formatPrice(cartFinalGoods)) + ' (총 ' + escapeHtml(formatPrice(cartTotalDiscount)) + ' 할인)</p>';
     }
 
+    var cartPromo = state.promo.valid ? findPromoByCode(state.promo.code) : null;
     var promoHtml = '<div class="promo-box">' +
-      '<label class="promo-label" for="promoCode">' + escapeHtml(state.config.promo.label) + ' 코드</label>';
-    if (state.promo.valid) {
+      '<label class="promo-label" for="promoCode">할인 코드</label>';
+    if (state.promo.valid && cartPromo) {
       promoHtml += '<div class="promo-applied"><span class="promo-code">' + escapeHtml(state.promo.code) + '</span>' +
-        '<span class="promo-desc">' + escapeHtml(promoSummaryText(state.config.promo) + ' 적용 중') + '</span>' +
+        '<span class="promo-desc">' + escapeHtml(promoSummaryText(cartPromo) + ' 적용 중') + '</span>' +
         '<button class="btn-tiny" type="button" data-promo-clear>해제</button></div>';
     } else {
       promoHtml += '<div class="promo-row">' +
@@ -1993,13 +2071,14 @@
     }
 
     var methodOptions = '';
+    var checkoutPromo = state.promo.valid ? findPromoByCode(state.promo.code) : null;
     var html = '<h2 class="modal-title" id="modalTitle">주문서 작성</h2>' +
       mini +
       '<div class="promo-box">' +
-      '<label class="promo-label" for="promoCode">' + escapeHtml(cfg.promo.label) + ' 코드</label>' +
-      (state.promo.valid
+      '<label class="promo-label" for="promoCode">할인 코드</label>' +
+      (state.promo.valid && checkoutPromo
         ? '<div class="promo-applied"><span class="promo-code">' + escapeHtml(state.promo.code) + '</span>' +
-          '<span class="promo-desc">' + escapeHtml(promoSummaryText(cfg.promo) + ' · ' + promoTargetLabel(cfg.promo)) + '</span>' +
+          '<span class="promo-desc">' + escapeHtml(promoSummaryText(checkoutPromo) + ' · ' + promoTargetLabel(checkoutPromo)) + '</span>' +
           '<button class="btn-tiny" type="button" data-promo-clear>해제</button></div>'
         : '<div class="promo-row"><input class="text-input" id="promoCode" type="text" placeholder="할인 코드 입력" autocapitalize="characters" autocomplete="off" spellcheck="false" />' +
           '<button class="btn btn-small btn-outline" type="button" data-promo-apply>적용</button></div>') +
@@ -2349,7 +2428,7 @@
         rate: quote.discount.type === 'rate' ? quote.discount.rate : 0,
         amount: quote.discount.amount,
         base: quote.discount.base,
-        target: state.config.promo.target,
+        target: quote.discount.target || '',
         label: quote.discount.label
       } : { code: '', type: '', rate: 0, amount: 0, base: 0, target: '', label: '' },
       suppliesShipping: {
@@ -2717,6 +2796,7 @@
     orderCodeHashFor: orderCodeHashFor,
     formatDiscountPercent: formatDiscountPercent,
     promoSummaryText: promoSummaryText,
+    findPromoByCode: findPromoByCode,
     __setPromoForTest: function (code) {
       var ok = applyPromoCode(code);
       return ok;
