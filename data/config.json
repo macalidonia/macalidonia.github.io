@@ -23,6 +23,19 @@
     "enabled": true,
     "label": "톡방 멤버 할인"
   },
+  "promoCodes": [
+    {
+      "id": "promo_macal10",
+      "code": "MACAL10",
+      "type": "rate",
+      "rate": 10,
+      "amount": 0,
+      "target": "all",
+      "enabled": true,
+      "label": "톡방 멤버 할인",
+      "createdAt": "2026-12-17T10:53:27.000Z"
+    }
+  ],
   "morphCategories": [
     "논릴리",
     "텐저린",
@@ -34,5 +47,5 @@
     "suppliesBaseFee": 3000,
     "suppliesFreeThreshold": 50000
   },
-  "updatedAt": "2026-12-18T03:32:44.509Z"
+  "updatedAt": "2026-12-18T23:59:00.000Z"
 }
