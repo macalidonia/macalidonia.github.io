@@ -574,6 +574,20 @@
     return filename;
   }
 
+  function categoryChecksHtml(v) {
+    var cats = (admin.config && Array.isArray(admin.config.morphCategories)) ? admin.config.morphCategories : [];
+    if (!cats.length) {
+      return '<p class="form-hint" style="margin-top:0">등록된 모프 카테고리가 없습니다. [분양] 탭 위의 <strong>모프 카테고리</strong>에서 먼저 추가해 주세요.</p>';
+    }
+    var selected = window.MacApp.morphCategoriesFor(v, cats);
+    var html = '<div class="cat-check-grid">' + cats.map(function (cat) {
+      return '<label class="cat-check"><input type="checkbox" data-gecko-cat value="' + esc(cat) + '"' +
+        (selected.indexOf(cat) >= 0 ? ' checked' : '') + ' /> <span>' + esc(cat) + '</span></label>';
+    }).join('') + '</div>';
+    html += '<p class="form-hint">모프 단어와 일치하는 카테고리는 자동으로 체크됩니다. 고객 화면에서 이 카테고리 칩으로 개체를 찾을 수 있습니다.</p>';
+    return html;
+  }
+
   function itemFormHtml(kind) {
     var editing = admin.editing;
     var isNew = !editing.id;
@@ -605,6 +619,9 @@
     if (kind === 'gecko') {
       html += '<div class="form-field"><label for="fMorph">모프</label>' +
         '<input class="text-input" id="fMorph" type="text" value="' + esc(v.morph) + '" placeholder="예: 논릴리" /></div>' +
+        '<div class="form-field span-2"><label>모프 카테고리 <span style="font-weight:400;color:var(--charcoal-55)">(분양 상단 필터 · 여러 개 선택 가능)</span></label>' +
+        categoryChecksHtml(v) +
+        '</div>' +
         '<div class="form-field"><label for="fSex">성별</label>' +
         '<select class="select-input" id="fSex">' +
         ['미구분', '암컷', '수컷'].map(function (s) {
@@ -668,6 +685,8 @@
       '<button class="btn btn-small btn-primary" type="button" data-action="new-item" data-kind="' + kind + '">+ ' + label + ' 추가</button>' +
       '</div>';
 
+    if (kind === 'gecko') html += morphCategoriesCardHtml();
+
     if (list.length === 0) {
       html += '<div class="admin-card" style="text-align:center;padding:30px 16px">' +
         '<p style="font-size:.88rem;color:var(--charcoal-68)">아직 등록된 ' + label + '가 없어요.<br>위의 <strong>+ ' + label + ' 추가</strong> 버튼으로 첫 ' + label + '를 올려 주세요.</p>' +
@@ -688,6 +707,8 @@
       if (kind === 'gecko') {
         sub = [item.morph, item.sex, item.hatchDate ? formatDateShort(item.hatchDate) : '', item.weight !== '' ? item.weight + 'g' : '', fmt(item.price)]
           .filter(Boolean).join(' · ');
+        var cats = window.MacApp.morphCategoriesFor(item, (admin.config && admin.config.morphCategories) || []);
+        if (cats.length) sub += ' · 카테고리 ' + cats.join('·');
       } else {
         sub = fmt(item.price) + ' · ' + (item.options.length ? '옵션 ' + item.options.length + '개' : '옵션 없음') +
           (item.description ? ' · ' + item.description.slice(0, 26) : '');
@@ -707,6 +728,34 @@
     });
     html += '</div>';
     return html;
+  }
+
+  function morphCategoriesCardHtml() {
+    var cats = admin.config && Array.isArray(admin.config.morphCategories) ? admin.config.morphCategories : [];
+    var body;
+    if (!cats.length) {
+      body = '<p class="form-hint" style="margin-top:0">아직 모프 카테고리가 없습니다. 아래에 첫 카테고리를 추가해 주세요.</p>';
+    } else {
+      body = '<ul class="morph-cat-list">' + cats.map(function (cat) {
+        var count = (admin.catalog.geckos || []).filter(function (g) {
+          return window.MacApp.morphCategoriesFor(g, cats).indexOf(cat) >= 0;
+        }).length;
+        return '<li class="morph-cat-item">' +
+          '<span class="morph-cat-name">' + esc(cat) + '</span>' +
+          '<span class="morph-cat-count">' + count + '개체</span>' +
+          '<button class="icon-btn" type="button" data-action="remove-morph-category" data-name="' + esc(cat) + '" aria-label="' + esc(cat) + ' 모프 카테고리 삭제">×</button>' +
+          '</li>';
+      }).join('') + '</ul>';
+    }
+    return '<div class="admin-card" id="morphCategoryCard">' +
+      '<h3 style="margin-bottom:4px">모프 카테고리</h3>' +
+      '<p class="form-hint" style="margin-top:0">고객 분양 목록 상단의 모프 필터 칩입니다. 이 순서대로 표시되며, 개체별로 해당 카테고리를 지정할 수 있습니다.</p>' +
+      body +
+      '<div class="morph-cat-add">' +
+      '<input class="text-input" id="morphCatInput" type="text" maxlength="20" placeholder="새 카테고리 (예: 릴리화이트)" autocapitalize="off" autocomplete="off" spellcheck="false" />' +
+      '<button class="btn btn-small btn-outline" type="button" data-action="add-morph-category">추가</button>' +
+      '</div>' +
+      '</div>';
   }
 
   function configTabHtml() {
@@ -746,7 +795,7 @@
       '<div class="admin-form-grid">' +
       '<div class="form-field"><label for="cfgPromoCode">할인 코드</label>' +
       '<input class="text-input" id="cfgPromoCode" type="text" value="' + esc(c.promo.code) + '" autocapitalize="characters" autocomplete="off" spellcheck="false" />' +
-      '<p class="form-hint">대소문자 구분 없이 비교합니다. (예: MACAL10)</p></div>' +
+      '<p class="form-hint">대소문자 구분 없이 비교합니다. 코드는 오픈채팅방 공지에만 안내해 주세요.</p></div>' +
       '<div class="form-field"><label for="cfgPromoRate">할인율 (%)</label>' +
       '<input class="text-input" id="cfgPromoRate" type="number" min="0" max="100" step="1" value="' + esc(c.promo.rate) + '" /></div>' +
       '<div class="form-field"><label for="cfgPromoTarget">할인 대상</label>' +
@@ -900,6 +949,89 @@
     if (btn) btn.disabled = busy;
   }
 
+  /* ---------- morph categories ---------- */
+  function flashAdmin(type, text) {
+    admin.message = { type: type, text: text };
+    render();
+  }
+
+  async function addMorphCategory() {
+    if (admin.busy) return;
+    var input = byId('morphCatInput');
+    var name = input ? String(input.value || '').trim() : '';
+    if (!name) {
+      toast('추가할 모프 카테고리 이름을 입력해 주세요.');
+      if (input) input.focus();
+      return;
+    }
+    if (name.length > 20) name = name.slice(0, 20);
+    var cats = (admin.config && Array.isArray(admin.config.morphCategories)) ? admin.config.morphCategories : [];
+    var exists = cats.some(function (c) { return c.toLowerCase() === name.toLowerCase(); });
+    if (exists) {
+      toast('이미 등록된 카테고리예요.');
+      if (input) input.focus();
+      return;
+    }
+    var prev = cats.slice();
+    admin.config.morphCategories = cats.concat([name]);
+    admin.busy = true;
+    try {
+      await saveConfig('Add morph category: ' + name);
+      admin.busy = false;
+      flashAdmin('ok', '「' + name + '」 모프 카테고리를 추가했습니다. 사이트에 반영되기까지 보통 1분 정도 걸립니다.');
+      toast('모프 카테고리 추가 완료');
+    } catch (err) {
+      admin.config.morphCategories = prev;
+      admin.busy = false;
+      flashAdmin('err', '모프 카테고리를 추가하지 못했습니다: ' + (err && err.message ? err.message : '오류'));
+    }
+  }
+
+  async function removeMorphCategory(name) {
+    if (admin.busy || !name) return;
+    var cats = (admin.config && Array.isArray(admin.config.morphCategories)) ? admin.config.morphCategories : [];
+    if (cats.indexOf(name) < 0) return;
+    var assigned = (admin.catalog.geckos || []).filter(function (g) {
+      return window.MacApp.morphCategoriesFor(g, cats).indexOf(name) >= 0;
+    });
+    var msg = '「' + name + '」 모프 카테고리를 삭제할까요?';
+    if (assigned.length) {
+      msg += '\n\n이 카테고리로 지정된 개체 ' + assigned.length + '마리의 지정에서도 함께 빠집니다. 개체 자체는 삭제되지 않습니다.';
+    }
+    if (!window.confirm(msg)) return;
+
+    var prevCats = cats.slice();
+    var touched = [];
+    admin.config.morphCategories = cats.filter(function (c) { return c !== name; });
+    (admin.catalog.geckos || []).forEach(function (g) {
+      if (Array.isArray(g.categories) && g.categories.indexOf(name) >= 0) {
+        touched.push({ gecko: g, list: g.categories.slice() });
+        g.categories = g.categories.filter(function (c) { return c !== name; });
+      }
+    });
+
+    admin.busy = true;
+    try {
+      await saveConfig('Remove morph category: ' + name);
+      var note = '';
+      if (touched.length) {
+        try {
+          await saveCatalog('Remove morph category from geckos: ' + name);
+        } catch (err2) {
+          note = ' (개체에 지정된 카테고리는 아직 정리되지 않았습니다: ' + (err2 && err2.message ? err2.message : '오류') + ') 각 개체를 열어 저장하면 정리됩니다.';
+        }
+      }
+      admin.busy = false;
+      flashAdmin('ok', '「' + name + '」 모프 카테고리를 삭제했습니다.' + note);
+      toast('모프 카테고리 삭제 완료');
+    } catch (err) {
+      admin.config.morphCategories = prevCats;
+      touched.forEach(function (entry) { entry.gecko.categories = entry.list; });
+      admin.busy = false;
+      flashAdmin('err', '모프 카테고리를 삭제하지 못했습니다: ' + (err && err.message ? err.message : '오류'));
+    }
+  }
+
   /* ---------- actions ---------- */
   async function handleSetupSubmit(form) {
     if (admin.busy) return;
@@ -1047,7 +1179,12 @@
     var options = optResult.options;
 
     var geckoFields = null;
+    var geckoCategories = [];
     if (kind === 'gecko') {
+      var catNodes = document.querySelectorAll('#itemForm [data-gecko-cat]');
+      for (var cn = 0; cn < catNodes.length; cn++) {
+        if (catNodes[cn].checked) geckoCategories.push(catNodes[cn].value);
+      }
       geckoFields = {
         morph: (byId('fMorph').value || '').trim(),
         sex: byId('fSex').value,
@@ -1108,6 +1245,7 @@
         id: id,
         name: name,
         morph: kind === 'gecko' ? geckoFields.morph : '',
+        categories: kind === 'gecko' ? geckoCategories : [],
         sex: kind === 'gecko' ? geckoFields.sex : '미구분',
         hatchDate: kind === 'gecko' ? geckoFields.hatchDate : '',
         weight: kind === 'gecko' ? geckoFields.weight : '',
@@ -1388,6 +1526,14 @@
         quickToggleStatus(el.getAttribute('data-kind') === 'supply' ? 'supply' : 'gecko', el.getAttribute('data-id'));
         return;
       }
+      if (action === 'add-morph-category') {
+        addMorphCategory();
+        return;
+      }
+      if (action === 'remove-morph-category') {
+        removeMorphCategory(el.getAttribute('data-name') || '');
+        return;
+      }
       if (action === 'add-option-group') {
         var wrap = byId('adminOptions');
         if (wrap) {
@@ -1489,6 +1635,13 @@
         handleParentFile(parentFile).then(function () {
           try { target.value = ''; } catch (e) { /* ignore */ }
         });
+      }
+    });
+
+    container.addEventListener('keydown', function (ev) {
+      if (ev.key === 'Enter' && ev.target && ev.target.id === 'morphCatInput') {
+        ev.preventDefault();
+        addMorphCategory();
       }
     });
   }
