@@ -26,7 +26,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Gowun+Batang:wght@400;700&family=Marcellus&display=swap" />
   <link rel="stylesheet" crossorigin href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css" />
-  <link rel="stylesheet" href="css/styles.css?v=14" />
+  <link rel="stylesheet" href="css/styles.css?v=15" />
 </head>
 <body>
   <a class="skip-link" href="#main">본문 바로가기</a>
@@ -48,14 +48,19 @@
         <a href="#care">분양자 케어</a>
       </nav>
 
-      <button class="cart-button" id="cartOpenBtn" type="button" aria-label="장바구니 열기">
-        <svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          <path d="M5 8h14l-1.2 11.2a1.5 1.5 0 0 1-1.5 1.3H7.7a1.5 1.5 0 0 1-1.5-1.3L5 8Z" />
-          <path d="M8.5 8V6.5a3.5 3.5 0 0 1 7 0V8" />
-        </svg>
-        <span class="cart-button-label">장바구니</span>
-        <span class="cart-count" id="cartCount" aria-live="polite">0</span>
-      </button>
+      <div class="header-actions">
+        <button class="account-button" id="accountBtn" type="button" aria-label="로그인 또는 회원가입">
+          <span class="acct-label">로그인 / 회원가입</span>
+        </button>
+        <button class="cart-button" id="cartOpenBtn" type="button" aria-label="장바구니 열기">
+          <svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M5 8h14l-1.2 11.2a1.5 1.5 0 0 1-1.5 1.3H7.7a1.5 1.5 0 0 1-1.5-1.3L5 8Z" />
+            <path d="M8.5 8V6.5a3.5 3.5 0 0 1 7 0V8" />
+          </svg>
+          <span class="cart-button-label">장바구니</span>
+          <span class="cart-count" id="cartCount" aria-live="polite">0</span>
+        </button>
+      </div>
     </div>
   </header>
 
@@ -185,6 +190,7 @@
                 <li><strong>톡방 멤버 할인</strong> — 분양자 오픈채팅방에 참여하시면 공지에서 전용 10% 할인 코드를 확인하실 수 있습니다. (분양·용품 상품 금액 적용, 배송비 제외)
                   <a class="guide-openchat-link" id="guidePromoChat" href="https://open.kakao.com/o/pZ5LiPVi" target="_blank" rel="noopener">오픈채팅방 참여하고 할인 코드 받기 →</a>
                 </li>
+                <li><strong>회원 혜택</strong> — 회원가입(무료)하시면 주문 정보 자동입력, 등급별 할인, 마이페이지 주문내역 확인을 이용할 수 있습니다. 로그인하지 않아도 비회원 주문이 가능합니다.</li>
                 <li>분양과 용품을 함께 담아도 한 번에 주문·결제할 수 있습니다.</li>
               </ul>
             </div>
@@ -293,7 +299,7 @@
     <p class="lightbox-caption" id="lightboxCaption" hidden></p>
   </div>
 
-  <script src="js/app.js?v=11"></script>
-  <script src="js/admin.js?v=10"></script>
+  <script src="js/app.js?v=12"></script>
+  <script src="js/admin.js?v=11"></script>
 </body>
 </html>

@@ -36,6 +36,20 @@
       "createdAt": "2026-12-17T10:53:27.000Z"
     }
   ],
+  "memberTiers": [
+    {
+      "name": "일반회원",
+      "rate": 0
+    },
+    {
+      "name": "톡방회원",
+      "rate": 5
+    },
+    {
+      "name": "VIP",
+      "rate": 10
+    }
+  ],
   "morphCategories": [
     "논릴리",
     "텐저린",
@@ -47,5 +61,5 @@
     "suppliesBaseFee": 3000,
     "suppliesFreeThreshold": 50000
   },
-  "updatedAt": "2026-12-18T23:59:00.000Z"
+  "updatedAt": "2026-12-19T07:00:00.000Z"
 }

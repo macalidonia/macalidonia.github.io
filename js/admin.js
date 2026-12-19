@@ -12,6 +12,7 @@
   var CFG_KEY = 'macalidonia_admin_cfg_v1';
   var SESSION_UNLOCK_KEY = 'macalidonia_admin_unlocked_v1';
   var CODE_SESSION_KEY = 'macalidonia_admin_codes_key_v1';
+  var SECRET_KEY = 'macalidonia_admin_secret_v1';
   var CODE_FILE = 'data/admin-codes.json';
   var CODE_KDF_ITERATIONS = 310000;
 
@@ -43,7 +44,20 @@
     view: 'loading',
     setupError: '',
     pinError: '',
-    eventsBound: false
+    eventsBound: false,
+    /* 회원·문자 탭 */
+    adminSecret: '',
+    members: null,
+    membersLoading: false,
+    membersBusy: false,
+    membersMsg: null,
+    memberSearch: '',
+    memberTierFilter: 'all',
+    memberBirthOnly: false,
+    memberSmsOnly: false,
+    memberChatOnly: false,
+    memberSelected: {},
+    smsText: ''
   };
 
   /* ---------- tiny helpers ---------- */
@@ -904,6 +918,7 @@
       { id: 'geckos', label: '분양', count: admin.catalog.geckos.length },
       { id: 'supplies', label: '용품', count: admin.catalog.supplies.length },
       { id: 'codes', label: '할인 코드', count: codeCount },
+      { id: 'members', label: '회원·문자', count: null },
       { id: 'config', label: '주문·설정', count: null },
       { id: 'account', label: '연결', count: null }
     ];
@@ -1285,10 +1300,34 @@
       '<input class="text-input" id="cfgSupplyFree" type="number" min="0" step="1000" value="' + esc(c.shipping.suppliesFreeThreshold) + '" />' +
       '<p class="form-hint">용품 금액만 합산합니다. 분양 금액은 포함하지 않습니다. 배송비에는 할인이 적용되지 않습니다.</p></div>' +
       '</div>' +
+      '</div>' +
+      memberTiersCardHtml() +
+      '<div class="admin-card">' +
       '<div id="configError" class="form-error" hidden></div>' +
       '<div class="admin-form-actions"><button class="btn btn-primary" type="submit" id="configSaveBtn">설정 저장</button></div>' +
+      '<p class="form-hint" style="margin-top:6px">주문·설정과 회원 등급·할인율을 한 번에 저장합니다.</p>' +
       '</div>' +
       '</form>';
+  }
+
+  /* ---------- 회원 등급 및 할인율 (설정 탭) ---------- */
+  function tierRowHtml(t) {
+    var tier = t || { name: '', rate: 0 };
+    return '<div class="tier-row" data-tier-row>' +
+      '<input class="text-input" type="text" data-tier-name maxlength="20" placeholder="등급 이름 (예: 톡방회원)" value="' + esc(tier.name || '') + '" />' +
+      '<div class="tier-rate-wrap"><input class="num-input" type="number" inputmode="numeric" min="0" max="100" step="1" data-tier-rate value="' + esc(tier.rate == null ? 0 : tier.rate) + '" /><span>%</span></div>' +
+      '<button type="button" class="icon-btn" data-action="remove-tier" aria-label="등급 삭제">×</button>' +
+      '</div>';
+  }
+
+  function memberTiersCardHtml() {
+    var tiers = (admin.config && Array.isArray(admin.config.memberTiers)) ? admin.config.memberTiers : [];
+    return '<div class="admin-card" id="memberTiersCard">' +
+      '<h3>회원 등급 및 할인율</h3>' +
+      '<p class="form-hint" style="margin-top:0">회원가입 시 기본 등급은 <strong>일반회원</strong>이고, [회원·문자] 탭에서 회원별 등급을 바꿀 수 있습니다. 등급 할인은 상품 금액(배송비 제외)에 자동 적용되며, <strong>전용 주문 코드가 적용된 개체는 제외</strong>되고 일반 할인 코드와는 <strong>더 큰 할인 하나만</strong> 적용됩니다.</p>' +
+      '<div id="tierRows" class="tier-rows">' + tiers.map(tierRowHtml).join('') + '</div>' +
+      '<button class="btn-tiny" type="button" data-action="add-tier">+ 등급 추가</button>' +
+      '</div>';
   }
 
   /* ---------- 할인 코드 목록 탭 (PIN 암호화 목록) ---------- */
@@ -1460,6 +1499,401 @@
     return html;
   }
 
+  /* ---------- 회원·문자 탭 (문자 발송 도우미: 번호 복사 · 문자 앱 연결) ---------- */
+  function loadAdminSecret() {
+    try { return String(localStorage.getItem(SECRET_KEY) || ''); } catch (e) { return ''; }
+  }
+
+  function saveAdminSecret(value) {
+    admin.adminSecret = String(value || '').trim();
+    try {
+      if (admin.adminSecret) localStorage.setItem(SECRET_KEY, admin.adminSecret);
+      else localStorage.removeItem(SECRET_KEY);
+    } catch (e) { /* ignore */ }
+  }
+
+  function adminApi(payload) {
+    var url = (admin.config && admin.config.orderWebhookUrl) ? String(admin.config.orderWebhookUrl) : '';
+    if (!url || !/^https:\/\//i.test(url)) {
+      return Promise.resolve({ ok: false, code: 'NO_WEBHOOK', error: '주문 알림 웹훅 URL이 설정되어 있지 않습니다. [주문·설정] 탭에서 먼저 웹훅 URL을 저장해 주세요.' });
+    }
+    var body = Object.assign({ source: 'macalidonia-admin' }, payload || {});
+    return fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+      body: JSON.stringify(body),
+      redirect: 'follow'
+    }).then(function (res) {
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      return res.text();
+    }).then(function (text) {
+      var data = null;
+      try { data = JSON.parse(text); } catch (e) { data = null; }
+      if (!data || typeof data !== 'object') return { ok: false, error: '서버 응답을 읽지 못했어요.' };
+      if (data.apiVersion !== 2) {
+        return { ok: false, code: 'SERVER_NOT_READY', error: '회원 기능이 아직 새 버전으로 배포되지 않았습니다. Apps Script에 docs/apps-script-order-webhook.gs를 붙여넣고 새 버전으로 배포해 주세요.' };
+      }
+      return data;
+    }).catch(function (err) {
+      return { ok: false, code: 'NETWORK', error: '연결에 실패했어요. ' + (err && err.message ? err.message : '') };
+    });
+  }
+
+  function adminApiErrorText(res) {
+    if (!res) return '요청을 처리하지 못했어요.';
+    return res.error || '요청을 처리하지 못했어요.';
+  }
+
+  function digitsPhone(phone) {
+    return String(phone || '').replace(/[^0-9]/g, '');
+  }
+
+  function memberTierNames() {
+    var names = [];
+    var tiers = (admin.config && Array.isArray(admin.config.memberTiers)) ? admin.config.memberTiers : [];
+    tiers.forEach(function (t) { if (t && t.name && names.indexOf(t.name) < 0) names.push(t.name); });
+    (admin.members || []).forEach(function (m) {
+      var name = String(m.tier || '').trim();
+      if (name && names.indexOf(name) < 0) names.push(name);
+    });
+    if (!names.length) names.push('일반회원');
+    return names;
+  }
+
+  function tierRate(tierName) {
+    var tiers = (admin.config && Array.isArray(admin.config.memberTiers)) ? admin.config.memberTiers : [];
+    for (var i = 0; i < tiers.length; i++) {
+      if (tiers[i].name === tierName) return Number(tiers[i].rate) || 0;
+    }
+    return 0;
+  }
+
+  function currentMonthStr() {
+    var m = new Date().getMonth() + 1;
+    return (m < 10 ? '0' : '') + m;
+  }
+
+  function filteredMembers() {
+    var list = Array.isArray(admin.members) ? admin.members : [];
+    var q = String(admin.memberSearch || '').trim().toLowerCase();
+    var tierFilter = admin.memberTierFilter || 'all';
+    var month = currentMonthStr();
+    return list.filter(function (m) {
+      if (tierFilter !== 'all' && String(m.tier || '') !== tierFilter) return false;
+      if (admin.memberBirthOnly && String(m.birthDate || '').slice(5, 7) !== month) return false;
+      if (admin.memberSmsOnly && !m.smsConsent) return false;
+      if (admin.memberChatOnly && !m.kakaoChat) return false;
+      if (q) {
+        var hay = [m.nickname, m.name, m.userId, m.phone, m.email, m.id].join(' ').toLowerCase();
+        if (hay.indexOf(q) < 0) return false;
+      }
+      return true;
+    });
+  }
+
+  function smsTargets() {
+    var list = filteredMembers().filter(function (m) { return !!digitsPhone(m.phone); });
+    var picked = list.filter(function (m) { return !!admin.memberSelected[m.id]; });
+    return picked.length ? picked : list;
+  }
+
+  function membersMsgHtml() {
+    if (!admin.membersMsg) return '';
+    return '<div class="admin-msg ' + (admin.membersMsg.type === 'ok' ? 'is-ok' : 'is-err') + '" style="margin:10px 0 0">' + esc(admin.membersMsg.text) + '</div>';
+  }
+
+  function memberRowHtml(m, tiers, month) {
+    var checked = !!admin.memberSelected[m.id];
+    var isBirth = String(m.birthDate || '').slice(5, 7) === month;
+    var tierOpts = tiers.map(function (t) {
+      return '<option value="' + esc(t) + '"' + (t === m.tier ? ' selected' : '') + '>' + esc(t) + (tierRate(t) > 0 ? ' (' + tierRate(t) + '%)' : '') + '</option>';
+    }).join('');
+    var meta = [];
+    if (m.phone) meta.push('휴대폰 ' + esc(m.phone));
+    if (m.birthDate) meta.push((isBirth ? '🎂 ' : '') + '생일 ' + esc(m.birthDate));
+    meta.push(m.kakaoChat ? '톡방 참여' : '톡방 미참여');
+    meta.push(m.smsConsent ? '문자 수신 동의' : '문자 미동의');
+    if (m.createdAt) meta.push('가입 ' + esc(formatDateShort(m.createdAt)));
+    return '<div class="member-row' + (checked ? ' is-selected' : '') + '" data-member-row="' + esc(m.id) + '">' +
+      '<label class="member-check"><input type="checkbox" data-member-check="' + esc(m.id) + '"' + (checked ? ' checked' : '') + ' aria-label="' + esc(m.nickname || m.name || '') + ' 선택" /></label>' +
+      '<div class="member-row-main">' +
+      '<div class="member-row-title"><strong>' + esc(m.nickname || m.name || '') + '</strong>' +
+      '<span class="member-realname">' + esc(m.name || '') + ' · @' + esc(m.userId || '') + '</span>' +
+      (m.status && m.status !== '활성' ? ' <span class="admin-pill badge-done">' + esc(m.status) + '</span>' : '') +
+      '</div>' +
+      '<div class="member-row-meta">' + meta.join(' · ') + '</div>' +
+      '</div>' +
+      '<div class="member-row-tier">' +
+      '<select class="select-input member-tier-select" data-member-tier="' + esc(m.id) + '" aria-label="등급 변경">' + tierOpts + '</select>' +
+      '</div>' +
+      '</div>';
+  }
+
+  function membersListHtml() {
+    var list = filteredMembers();
+    var total = (admin.members || []).length;
+    var selectedCount = list.filter(function (m) { return !!admin.memberSelected[m.id]; }).length;
+    var infoEl = byId('membersListInfo');
+    if (infoEl) infoEl.textContent = '전체 ' + total + '명 중 ' + list.length + '명 표시 중 · 선택 ' + selectedCount + '명';
+    var btn = byId('memberSelectAllBtn');
+    if (btn) btn.textContent = (list.length > 0 && selectedCount === list.length) ? '선택 해제' : '전체 선택';
+    if (!list.length) {
+      return '<p class="code-empty">조건에 맞는 회원이 없습니다.</p>';
+    }
+    var tiers = memberTierNames();
+    var month = currentMonthStr();
+    var html = '<div class="member-list">';
+    list.forEach(function (m) { html += memberRowHtml(m, tiers, month); });
+    html += '</div>';
+    return html;
+  }
+
+  var SMS_TEMPLATES = [
+    { id: 'birth', label: '생일 축하', text: '[마칼리도니아] 생일 축하드립니다! 생일 쿠폰을 준비했어요. 사이트 또는 오픈채팅으로 문의해 주세요 :)' },
+    { id: 'new', label: '신규 개체 소식', text: '[마칼리도니아] 새 분양 개체가 올라왔어요! 사이트에서 확인해 보세요.' }
+  ];
+
+  function byteLength(str) {
+    str = String(str || '');
+    try { return new TextEncoder().encode(str).length; } catch (e) {
+      try { return unescape(encodeURIComponent(str)).length; } catch (e2) { return str.length * 2; }
+    }
+  }
+
+  function smsTargetInfoHtml(targets, usingSelection, consented, unconsented) {
+    var label = usingSelection ? '선택한 회원' : '필터에 보이는 회원';
+    return '<strong>' + label + ' ' + targets.length + '명</strong>' +
+      '<span> · 문자 수신 동의 ' + consented + '명' + (unconsented > 0 ? ' · 미동의 ' + unconsented + '명 포함' : '') + '</span>';
+  }
+
+  function smsHelperHtml() {
+    var targets = smsTargets();
+    var selectedInFilter = filteredMembers().filter(function (m) { return !!admin.memberSelected[m.id] && !!digitsPhone(m.phone); });
+    var consented = targets.filter(function (m) { return !!m.smsConsent; }).length;
+    var bytes = byteLength(admin.smsText);
+    var tpl = SMS_TEMPLATES.map(function (t) {
+      return '<button class="btn-tiny" type="button" data-action="sms-template" data-template="' + t.id + '">' + esc(t.label) + '</button>';
+    }).join('');
+    return '<div class="admin-card sms-helper" id="smsHelperWrap">' +
+      '<h3>문자 발송 도우미</h3>' +
+      '<p class="form-hint" style="margin-top:0">회원 목록에서 보내실 분을 체크하거나(체크가 없으면 아래 필터에 보이는 회원 전원) 번호를 한 번에 복사해 문자 앱으로 보내실 수 있어요. <strong>문자 앱 열기</strong>를 누르면 휴대폰 문자 앱이 열리고 받는 사람과 아래 문구가 자동으로 찍힙니다.</p>' +
+      '<div class="sms-target-info" id="smsTargetInfo">' + smsTargetInfoHtml(targets, selectedInFilter.length > 0, consented, targets.length - consented) + '</div>' +
+      '<div class="sms-template-row">' + tpl + '<span class="form-hint" style="margin:0">예시 문구를 눌러 채울 수 있어요</span></div>' +
+      '<textarea class="textarea-input sms-textarea" id="smsMessage" rows="4" placeholder="보내실 문자 내용을 입력해 주세요.">' + esc(admin.smsText) + '</textarea>' +
+      '<p class="form-hint" id="smsByteInfo">' + bytes + '바이트 · ' + (bytes <= 90 ? 'SMS(90바이트 이내)' : 'LMS(2,000바이트 이내)') + '</p>' +
+      '<div class="admin-form-actions">' +
+      '<button class="btn btn-small btn-primary" type="button" data-action="copy-member-phones">선택 회원 번호 복사</button>' +
+      '<button class="btn btn-small btn-outline" type="button" data-action="open-sms-app">문자 앱 열기</button>' +
+      '</div>' +
+      '<div id="smsActionMsg"></div>' +
+      '</div>';
+  }
+
+  function refreshMembersList() {
+    var wrap = byId('membersListWrap');
+    if (wrap) wrap.innerHTML = membersListHtml();
+    var targets = smsTargets();
+    var selectedInFilter = filteredMembers().filter(function (m) { return !!admin.memberSelected[m.id] && !!digitsPhone(m.phone); });
+    var info = byId('smsTargetInfo');
+    if (info) {
+      var consented = targets.filter(function (m) { return !!m.smsConsent; }).length;
+      info.innerHTML = smsTargetInfoHtml(targets, selectedInFilter.length > 0, consented, targets.length - consented);
+    }
+  }
+
+  function membersTabHtml() {
+    var hasSecret = !!admin.adminSecret;
+    var html = '<div class="admin-card">' +
+      '<h3>관리자 키 · 회원 목록</h3>' +
+      '<p class="form-hint" style="margin-top:0">회원 목록과 등급 변경은 관리자 키로 보호됩니다. Apps Script → 프로젝트 설정 → 스크립트 속성에 <code>ADMIN_SECRET</code>을 추가한 뒤 그 값을 아래에 한 번 입력하세요. 키는 이 브라우저(localStorage)에만 저장되며 저장소·코드에는 절대 올라가지 않습니다.</p>' +
+      '<div class="code-unlock-row">' +
+      '<input class="text-input" id="adminSecretInput" type="password" autocomplete="off" spellcheck="false" placeholder="' + (hasSecret ? '관리자 키 저장됨 (바꾸려면 새로 입력)' : '관리자 키 (ADMIN_SECRET) 입력') + '" value="" />' +
+      '<button class="btn btn-small btn-primary" type="button" data-action="save-admin-secret">키 저장하고 불러오기</button>' +
+      '<button class="btn btn-small btn-outline" type="button" data-action="load-members"' + (admin.membersLoading ? ' disabled' : '') + '>' + (admin.membersLoading ? '불러오는 중…' : '회원 목록 불러오기') + '</button>' +
+      '</div>' +
+      '<div id="membersMsg">' + membersMsgHtml() + '</div>' +
+      '</div>';
+
+    if (admin.members === null) {
+      if (admin.membersLoading) {
+        html += '<div class="admin-card" style="text-align:center;padding:26px 16px"><div class="spinner" style="margin:0 auto 10px"></div><p style="font-size:.84rem;color:var(--charcoal-68)">회원 목록을 불러오는 중…</p></div>';
+      } else {
+        html += '<div class="admin-card" style="text-align:center;padding:26px 16px"><p style="font-size:.86rem;color:var(--charcoal-68)">' +
+          (hasSecret ? '위의 <strong>회원 목록 불러오기</strong>를 누르면 가입 회원이 여기에 표시됩니다.' : '관리자 키를 입력하고 저장하면 회원 목록을 불러올 수 있습니다.') +
+          '</p></div>';
+      }
+      return html;
+    }
+
+    var all = Array.isArray(admin.members) ? admin.members : [];
+    var month = currentMonthStr();
+    var birthCount = all.filter(function (m) { return String(m.birthDate || '').slice(5, 7) === month; }).length;
+    var smsCount = all.filter(function (m) { return !!m.smsConsent; }).length;
+    var chatCount = all.filter(function (m) { return !!m.kakaoChat; }).length;
+    var tiers = memberTierNames();
+    var tierOptions = '<option value="all">전체 등급</option>' + tiers.map(function (t) {
+      return '<option value="' + esc(t) + '"' + (admin.memberTierFilter === t ? ' selected' : '') + '>' + esc(t) + '</option>';
+    }).join('');
+
+    html += '<div class="admin-card">' +
+      '<div class="members-summary">' +
+      '<span class="member-stat"><strong>' + all.length + '</strong> 전체 회원</span>' +
+      '<span class="member-stat is-sms"><strong>' + smsCount + '</strong> 문자 수신 동의</span>' +
+      '<span class="member-stat is-birth"><strong>' + birthCount + '</strong> 이번 달 생일</span>' +
+      '<span class="member-stat"><strong>' + chatCount + '</strong> 톡방 참여</span>' +
+      '</div>' +
+      '<div class="members-filters">' +
+      '<input class="text-input" id="memberSearch" type="search" placeholder="닉네임·본명·아이디·휴대폰·이메일 검색" value="' + esc(admin.memberSearch) + '" autocomplete="off" />' +
+      '<select class="select-input" id="memberTierFilter">' + tierOptions + '</select>' +
+      '</div>' +
+      '<div class="member-filter-checks">' +
+      '<label class="check-row"><input type="checkbox" id="memberSmsOnly"' + (admin.memberSmsOnly ? ' checked' : '') + ' /> 문자 수신 동의</label>' +
+      '<label class="check-row"><input type="checkbox" id="memberBirthOnly"' + (admin.memberBirthOnly ? ' checked' : '') + ' /> 이번 달 생일자</label>' +
+      '<label class="check-row"><input type="checkbox" id="memberChatOnly"' + (admin.memberChatOnly ? ' checked' : '') + ' /> 오픈톡방 참여</label>' +
+      '</div>' +
+      '</div>';
+
+    html += '<div class="admin-card">' +
+      '<div class="members-list-head">' +
+      '<h3 style="margin-bottom:0">회원 목록</h3>' +
+      '<button class="btn-tiny" type="button" data-action="member-select-all" id="memberSelectAllBtn">전체 선택</button>' +
+      '</div>' +
+      '<p class="form-hint" id="membersListInfo"></p>' +
+      '<div id="membersListWrap">' + membersListHtml() + '</div>' +
+      '</div>';
+
+    html += smsHelperHtml();
+    return html;
+  }
+
+  async function loadMembers() {
+    if (admin.membersBusy) return;
+    if (!admin.adminSecret) {
+      admin.membersMsg = { type: 'err', text: '관리자 키를 먼저 입력하고 저장해 주세요.' };
+      var m0 = byId('membersMsg');
+      if (m0) m0.innerHTML = membersMsgHtml();
+      return;
+    }
+    admin.membersBusy = true;
+    admin.membersLoading = true;
+    admin.membersMsg = null;
+    render();
+    var res = await adminApi({ type: 'adminListMembers', adminSecret: admin.adminSecret });
+    admin.membersBusy = false;
+    admin.membersLoading = false;
+    if (!res.ok) {
+      admin.membersMsg = { type: 'err', text: '회원 목록을 불러오지 못했습니다: ' + adminApiErrorText(res) };
+      render();
+      return;
+    }
+    admin.members = Array.isArray(res.members) ? res.members : [];
+    admin.membersMsg = { type: 'ok', text: '회원 ' + admin.members.length + '명을 불러왔습니다. (최신 가입순)' };
+    var keep = {};
+    admin.members.forEach(function (m) { if (admin.memberSelected[m.id]) keep[m.id] = true; });
+    admin.memberSelected = keep;
+    render();
+    toast('회원 목록을 불러왔습니다.');
+  }
+
+  function saveAdminSecretAndLoad() {
+    var input = byId('adminSecretInput');
+    var value = input ? String(input.value || '').trim() : '';
+    if (!value && !admin.adminSecret) {
+      admin.membersMsg = { type: 'err', text: '관리자 키를 입력해 주세요.' };
+      var m0 = byId('membersMsg');
+      if (m0) m0.innerHTML = membersMsgHtml();
+      if (input) input.focus();
+      return;
+    }
+    if (value) {
+      saveAdminSecret(value);
+      toast('관리자 키를 이 브라우저에 저장했습니다.');
+    }
+    admin.membersMsg = null;
+    loadMembers();
+  }
+
+  async function updateMemberTier(memberId, tierName) {
+    if (admin.membersBusy) return;
+    var member = null;
+    (admin.members || []).forEach(function (m) { if (m.id === memberId) member = m; });
+    if (!member) return;
+    var rate = tierRate(tierName);
+    admin.membersBusy = true;
+    admin.membersMsg = null;
+    var res = await adminApi({ type: 'adminUpdateMember', adminSecret: admin.adminSecret, memberId: memberId, tier: tierName, discountRate: rate });
+    admin.membersBusy = false;
+    if (!res.ok) {
+      admin.membersMsg = { type: 'err', text: '등급을 바꾸지 못했습니다: ' + adminApiErrorText(res) };
+      var m0 = byId('membersMsg');
+      if (m0) m0.innerHTML = membersMsgHtml();
+      refreshMembersList();
+      return;
+    }
+    if (res.member) {
+      for (var i = 0; i < admin.members.length; i++) {
+        if (admin.members[i].id === memberId) { admin.members[i] = res.member; break; }
+      }
+    }
+    admin.membersMsg = { type: 'ok', text: '「' + (member.nickname || member.name) + '」 회원을 ' + tierName + (rate > 0 ? ' (' + rate + '% 할인)' : '') + '(으)로 바꿨습니다.' };
+    var m1 = byId('membersMsg');
+    if (m1) m1.innerHTML = membersMsgHtml();
+    refreshMembersList();
+    toast('등급 변경 완료');
+  }
+
+  function toggleSelectAllMembers() {
+    var list = filteredMembers();
+    var selectedCount = list.filter(function (m) { return !!admin.memberSelected[m.id]; }).length;
+    var allSelected = list.length > 0 && selectedCount === list.length;
+    if (allSelected) {
+      list.forEach(function (m) { delete admin.memberSelected[m.id]; });
+    } else {
+      list.forEach(function (m) { admin.memberSelected[m.id] = true; });
+    }
+    refreshMembersList();
+  }
+
+  function setSmsActionMsg(text, isErr) {
+    var el = byId('smsActionMsg');
+    if (el) el.innerHTML = '<div class="admin-msg ' + (isErr ? 'is-err' : 'is-ok') + '" style="margin:8px 0 0">' + esc(text) + '</div>';
+  }
+
+  function copyMemberPhones() {
+    var phones = smsTargets().map(function (m) { return digitsPhone(m.phone); }).filter(Boolean);
+    if (!phones.length) { setSmsActionMsg('복사할 회원 번호가 없습니다. 필터나 선택을 확인해 주세요.', true); return; }
+    window.MacApp.copyText(phones.join(', '), '회원 ' + phones.length + '명의 휴대폰 번호를 복사했습니다.');
+    setSmsActionMsg('회원 ' + phones.length + '명의 휴대폰 번호를 복사했습니다. (' + phones.slice(0, 3).join(', ') + (phones.length > 3 ? ' 외 ' + (phones.length - 3) + '명' : '') + ')', false);
+  }
+
+  function openSmsApp() {
+    var phones = smsTargets().map(function (m) { return digitsPhone(m.phone); }).filter(Boolean);
+    if (!phones.length) { setSmsActionMsg('문자를 보낼 회원 번호가 없습니다. 필터나 선택을 확인해 주세요.', true); return; }
+    var text = String(admin.smsText || '').trim();
+    var isIOS = /iPhone|iPad|iPod|Macintosh/.test(navigator.userAgent || '');
+    var href = 'sms:' + phones.join(',') + (text ? (isIOS ? '&' : '?') + 'body=' + encodeURIComponent(text) : '');
+    setSmsActionMsg('회원 ' + phones.length + '명에게 보낼 문자 앱을 여는 중… (문구는 문자 앱에서 수정할 수도 있어요)', false);
+    try { window.location.href = href; } catch (e) { /* ignore */ }
+  }
+
+  function applySmsTemplate(id) {
+    var tpl = null;
+    SMS_TEMPLATES.forEach(function (t) { if (t.id === id) tpl = t; });
+    if (!tpl) return;
+    admin.smsText = tpl.text;
+    var ta = byId('smsMessage');
+    if (ta) ta.value = tpl.text;
+    updateSmsByteInfo();
+  }
+
+  function updateSmsByteInfo() {
+    var el = byId('smsByteInfo');
+    if (!el) return;
+    var bytes = byteLength(admin.smsText);
+    el.textContent = bytes + '바이트 · ' + (bytes <= 90 ? 'SMS(90바이트 이내)' : 'LMS(2,000바이트 이내)');
+    el.className = 'form-hint' + (bytes > 2000 ? ' is-over' : '');
+  }
+
   function accountTabHtml() {
     var cfg = admin.cfg;
     var masked = cfg.token ? (cfg.token.slice(0, 7) + '…' + cfg.token.slice(-4)) : '';
@@ -1486,6 +1920,8 @@
       else content = itemListHtml(kind);
     } else if (admin.tab === 'codes') {
       content = codesTabHtml();
+    } else if (admin.tab === 'members') {
+      content = membersTabHtml();
     } else if (admin.tab === 'config') {
       content = configTabHtml();
     } else {
@@ -2325,6 +2761,25 @@
     var supplyFee = Number(byId('cfgSupplyFee').value);
     var supplyFree = Number(byId('cfgSupplyFree').value);
 
+    var tierNodes = document.querySelectorAll('#tierRows [data-tier-row]');
+    var tiers = [];
+    for (var ti = 0; ti < tierNodes.length; ti++) {
+      var tn = tierNodes[ti];
+      var tNameInput = tn.querySelector('[data-tier-name]');
+      var tRateInput = tn.querySelector('[data-tier-rate]');
+      var tName = tNameInput ? String(tNameInput.value || '').trim() : '';
+      var tRateRaw = tRateInput ? tRateInput.value : '';
+      var tRate = Number(tRateRaw);
+      if (!tName) { fail('회원 등급 이름을 입력해 주세요. (빈 줄은 ×로 삭제해 주세요)'); if (tNameInput) tNameInput.focus(); return; }
+      if (tName.length > 20) { fail('회원 등급 이름은 20자 이내로 입력해 주세요.'); return; }
+      if (tRateRaw === '' || !isFinite(tRate) || tRate < 0 || tRate > 100) { fail('「' + tName + '」 등급 할인율은 0~100 사이 숫자로 입력해 주세요.'); if (tRateInput) tRateInput.focus(); return; }
+      var isDup = false;
+      for (var tj = 0; tj < tiers.length; tj++) if (tiers[tj].name === tName) isDup = true;
+      if (isDup) { fail('회원 등급 이름이 중복되었습니다: ' + tName); return; }
+      tiers.push({ name: tName, rate: Math.round(tRate) });
+    }
+    if (!tiers.length) { fail('회원 등급을 하나 이상 입력해 주세요.'); return; }
+
     if (webhook && (!/^https:\/\//i.test(webhook) || /REPLACE_WITH/i.test(webhook))) {
       fail('웹훅 URL은 Apps Script 배포 후 받은 https://script.google.com/macros/s/.../exec 주소를 넣거나, 비워 두세요.');
       return;
@@ -2350,6 +2805,7 @@
       suppliesBaseFee: Math.round(supplyFee),
       suppliesFreeThreshold: Math.round(supplyFree)
     };
+    newConfig.memberTiers = tiers;
 
     admin.busy = true;
     var btn = byId('configSaveBtn');
@@ -2397,6 +2853,15 @@
   function disconnect() {
     if (!window.confirm('이 브라우저에 저장된 GitHub 연결 정보(토큰·PIN)를 삭제할까요?\n저장소에 올라간 사이트와 데이터는 그대로 남습니다.')) return;
     clearCfg();
+    saveAdminSecret('');
+    admin.members = null;
+    admin.memberSelected = {};
+    admin.memberSearch = '';
+    admin.memberTierFilter = 'all';
+    admin.memberBirthOnly = false;
+    admin.memberSmsOnly = false;
+    admin.memberChatOnly = false;
+    admin.smsText = '';
     admin.cfg = null;
     admin.connected = false;
     admin.catalog = { version: 1, updatedAt: '', geckos: [], supplies: [] };
@@ -2627,6 +3092,47 @@
         }
         return;
       }
+      if (action === 'add-tier') {
+        var tierRows = byId('tierRows');
+        if (tierRows) {
+          var tierTmp = document.createElement('div');
+          tierTmp.innerHTML = tierRowHtml({ name: '', rate: 0 });
+          tierRows.appendChild(tierTmp.firstChild);
+          var lastRow = tierRows.lastElementChild;
+          var lastName = lastRow ? lastRow.querySelector('[data-tier-name]') : null;
+          if (lastName) lastName.focus();
+        }
+        return;
+      }
+      if (action === 'remove-tier') {
+        var tierRow = el.closest('[data-tier-row]');
+        if (tierRow) tierRow.remove();
+        return;
+      }
+      if (action === 'save-admin-secret') {
+        saveAdminSecretAndLoad();
+        return;
+      }
+      if (action === 'load-members') {
+        loadMembers();
+        return;
+      }
+      if (action === 'member-select-all') {
+        toggleSelectAllMembers();
+        return;
+      }
+      if (action === 'copy-member-phones') {
+        copyMemberPhones();
+        return;
+      }
+      if (action === 'open-sms-app') {
+        openSmsApp();
+        return;
+      }
+      if (action === 'sms-template') {
+        applySmsTemplate(el.getAttribute('data-template') || '');
+        return;
+      }
     });
 
     container.addEventListener('submit', function (ev) {
@@ -2689,6 +3195,50 @@
         if (rateField) rateField.hidden = target.value === 'amount';
         if (amountField) amountField.hidden = target.value !== 'amount';
       }
+      if (target && target.id === 'memberTierFilter') {
+        admin.memberTierFilter = target.value || 'all';
+        refreshMembersList();
+        return;
+      }
+      if (target && target.id === 'memberSmsOnly') {
+        admin.memberSmsOnly = !!target.checked;
+        refreshMembersList();
+        return;
+      }
+      if (target && target.id === 'memberBirthOnly') {
+        admin.memberBirthOnly = !!target.checked;
+        refreshMembersList();
+        return;
+      }
+      if (target && target.id === 'memberChatOnly') {
+        admin.memberChatOnly = !!target.checked;
+        refreshMembersList();
+        return;
+      }
+      if (target && target.getAttribute && target.getAttribute('data-member-check')) {
+        var checkId = target.getAttribute('data-member-check');
+        if (target.checked) admin.memberSelected[checkId] = true;
+        else delete admin.memberSelected[checkId];
+        refreshMembersList();
+        return;
+      }
+      if (target && target.getAttribute && target.getAttribute('data-member-tier')) {
+        updateMemberTier(target.getAttribute('data-member-tier'), target.value);
+      }
+    });
+
+    container.addEventListener('input', function (ev) {
+      var target = ev.target;
+      if (!target) return;
+      if (target.id === 'memberSearch') {
+        admin.memberSearch = target.value || '';
+        refreshMembersList();
+        return;
+      }
+      if (target.id === 'smsMessage') {
+        admin.smsText = target.value || '';
+        updateSmsByteInfo();
+      }
     });
 
     container.addEventListener('keydown', function (ev) {
@@ -2703,6 +3253,10 @@
       if (ev.key === 'Enter' && ev.target && (ev.target.id === 'codePinInput' || ev.target.id === 'codePinInput2')) {
         ev.preventDefault();
         unlockCodeList();
+      }
+      if (ev.key === 'Enter' && ev.target && ev.target.id === 'adminSecretInput') {
+        ev.preventDefault();
+        saveAdminSecretAndLoad();
       }
     });
   }
@@ -2719,6 +3273,10 @@
     admin.editing = null;
     resetFormImages();
     admin.cfg = loadCfg();
+    admin.adminSecret = loadAdminSecret();
+    admin.membersLoading = false;
+    admin.membersBusy = false;
+    admin.membersMsg = null;
 
     if (!admin.cfg) {
       admin.view = 'setup';
@@ -2834,6 +3392,29 @@
         catalog: admin.catalog,
         config: admin.config,
         tab: admin.tab
+      };
+    },
+    __setMembersForTest: function (members) {
+      admin.members = Array.isArray(members) ? members : [];
+      admin.membersMsg = null;
+      admin.membersLoading = false;
+      admin.memberSelected = {};
+      admin.tab = 'members';
+      admin.view = 'dash';
+      render();
+    },
+    __membersStateForTest: function () {
+      return {
+        adminSecret: admin.adminSecret,
+        members: admin.members,
+        selected: admin.memberSelected,
+        search: admin.memberSearch,
+        tierFilter: admin.memberTierFilter,
+        birthOnly: admin.memberBirthOnly,
+        smsOnly: admin.memberSmsOnly,
+        smsText: admin.smsText,
+        tab: admin.tab,
+        config: admin.config
       };
     }
   };

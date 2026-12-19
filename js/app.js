@@ -10,6 +10,10 @@
   var CART_KEY = 'macalidonia_cart_v1';
   var PROMO_KEY = 'macalidonia_promo_v1';
   var ITEM_CODE_KEY = 'macalidonia_item_codes_v1';
+  var MEMBER_TOKEN_KEY = 'macalidonia_member_token_v1';
+  var MEMBER_CACHE_KEY = 'macalidonia_member_cache_v1';
+  var AUTH_API_VERSION = 2;
+  var SERVER_NOT_READY_MSG = '회원 기능이 아직 새 버전으로 준비 중이에요. 사장님이 곧 반영할 예정이니 잠시 후 다시 시도해 주세요. 비회원 주문은 그대로 가능합니다.';
   var ORDER_CODE_SALT = 'macalidonia-order-code-v1|';
 
   var DEFAULT_CONFIG = {
@@ -37,6 +41,11 @@
       label: '톡방 멤버 할인'
     },
     promoCodes: [],
+    memberTiers: [
+      { name: '일반회원', rate: 0 },
+      { name: '톡방회원', rate: 5 },
+      { name: 'VIP', rate: 10 }
+    ],
     morphCategories: [],
     shipping: {
       suppliesBaseFee: 3000,
@@ -63,6 +72,17 @@
     shippingError: null,
     promo: { code: '', valid: false },
     itemCodes: {},
+    member: null,
+    authToken: '',
+    authMode: 'login',
+    authNotice: '',
+    afterLogin: '',
+    mypageTab: 'profile',
+    mypageNotice: null,
+    myOrders: null,
+    myOrdersLoaded: false,
+    myOrdersLoading: false,
+    myOrdersError: '',
     checkout: {
       carrier: 'direct',
       dodosiDest: '',
@@ -348,9 +368,34 @@
     if (!String(cfg.orderNotice || '').trim()) cfg.orderNotice = DEFAULT_CONFIG.orderNotice;
     cfg.promoCodes = normalizePromoCodes(src);
     cfg.promo = primaryPromoConfig(cfg.promoCodes);
+    cfg.memberTiers = normalizeMemberTiers(src.memberTiers);
     cfg.shipping = normalizeShippingConfig(src.shipping);
     cfg.morphCategories = normalizeCategoryList(src.morphCategories);
     return cfg;
+  }
+
+  function normalizeMemberTiers(raw) {
+    var src = raw === undefined || raw === null ? DEFAULT_CONFIG.memberTiers : raw;
+    var list = [];
+    if (Array.isArray(src)) {
+      src.forEach(function (t) {
+        if (t == null) return;
+        var name = String(typeof t === 'string' ? t : (t.name || '')).trim();
+        if (!name) return;
+        if (name.length > 20) name = name.slice(0, 20);
+        for (var i = 0; i < list.length; i++) {
+          if (list[i].name === name) return;
+        }
+        var rate = typeof t === 'string' ? 0 : toNumber(t.rate);
+        if (!(rate >= 0)) rate = 0;
+        if (rate > 100) rate = 100;
+        list.push({ name: name, rate: Math.round(rate) });
+      });
+    }
+    if (!list.length) {
+      list = DEFAULT_CONFIG.memberTiers.map(function (t) { return { name: t.name, rate: t.rate }; });
+    }
+    return list;
   }
 
   function normalizePromo(raw) {
@@ -907,7 +952,64 @@
     return (isWhole ? String(Math.round(pct)) : pct.toFixed(1)) + '%';
   }
 
-  /* 상세 화면용: 이 상품 하나에 적용되는 할인(전용 코드 할인 우선, 없으면 전체 할인 코드) */
+  /* ---------- 회원 세션 · 등급 할인 ---------- */
+  function loadMemberToken() {
+    try {
+      state.authToken = String(localStorage.getItem(MEMBER_TOKEN_KEY) || '');
+    } catch (e) {
+      state.authToken = '';
+    }
+    if (state.authToken) {
+      try {
+        var cached = JSON.parse(localStorage.getItem(MEMBER_CACHE_KEY) || 'null');
+        if (cached && cached.id && cached.userId) state.member = cached;
+      } catch (e) { /* ignore */ }
+    }
+  }
+
+  function saveMemberToken(token) {
+    state.authToken = String(token || '');
+    try {
+      if (state.authToken) localStorage.setItem(MEMBER_TOKEN_KEY, state.authToken);
+      else localStorage.removeItem(MEMBER_TOKEN_KEY);
+    } catch (e) { /* ignore */ }
+  }
+
+  function saveMemberCache(member) {
+    try {
+      if (member && member.id) localStorage.setItem(MEMBER_CACHE_KEY, JSON.stringify(member));
+      else localStorage.removeItem(MEMBER_CACHE_KEY);
+    } catch (e) { /* ignore */ }
+  }
+
+  function isLoggedIn() {
+    return !!(state.member && state.member.id && state.authToken);
+  }
+
+  function memberTierRate(member) {
+    var m = member || state.member;
+    if (!m) return 0;
+    var tiers = (state.config && Array.isArray(state.config.memberTiers)) ? state.config.memberTiers : [];
+    for (var i = 0; i < tiers.length; i++) {
+      if (tiers[i].name === m.tier) return toNumber(tiers[i].rate);
+    }
+    return toNumber(m.discountRate);
+  }
+
+  /* 회원 등급 할인(로그인 상태이고 할인율이 0보다 클 때만) */
+  function memberDiscount() {
+    if (!isLoggedIn()) return null;
+    var rate = memberTierRate(state.member);
+    if (!(rate > 0)) return null;
+    var tierName = String(state.member.tier || '회원');
+    return {
+      tier: tierName,
+      rate: rate,
+      label: tierName + ' ' + rate + '% 등급 할인'
+    };
+  }
+
+  /* 상세 화면용: 이 상품 하나에 적용되는 할인(전용 코드 할인 우선, 없으면 할인 코드·회원 등급 할인 중 유리한 하나) */
   function detailPricingFor(item, kind) {
     var base = toNumber(item.price);
     var locked = kind === 'gecko' && isItemCodeLocked(item) && !isItemUnlocked(item);
@@ -924,14 +1026,20 @@
         if (promoDisc > 0) promoText = promo.code + ' ' + promoSummaryText(promo);
       }
     }
-    var totalDisc = Math.min(base, itemDisc + promoDisc);
+    var tier = memberDiscount();
+    var tierDisc = (!locked && itemDisc === 0 && tier) ? Math.min(base, Math.floor((base * tier.rate) / 100)) : 0;
+    var usePromo = promoDisc >= tierDisc;
+    var bestDisc = usePromo ? promoDisc : tierDisc;
+    var extra = itemDisc > 0 ? 0 : Math.min(base, bestDisc);
+    var totalDisc = Math.min(base, itemDisc + extra);
     return {
       base: base,
       itemDiscount: itemDisc,
-      promoDiscount: promoDisc,
+      promoDiscount: itemDisc > 0 ? 0 : (usePromo ? promoDisc : 0),
+      tierDiscount: itemDisc > 0 ? 0 : (usePromo ? 0 : tierDisc),
       discount: totalDisc,
       final: Math.max(0, base - totalDisc),
-      label: itemDisc > 0 ? '전용 코드 할인' : promoText
+      label: itemDisc > 0 ? '전용 코드 할인' : (bestDisc > 0 ? (usePromo ? promoText : tier.label) : '')
     };
   }
 
@@ -988,39 +1096,83 @@
     };
   }
 
-  /* 일반 프로모션 할인은 '전용 코드 할인이 적용된 개체'를 제외한 금액에만 적용한다(중복 할인 방지) */
+  /* 할인 정책: 전용 코드 할인이 적용된 개체는 제외하고, 남은 상품 금액에 [일반 할인 코드]와 [회원 등급 할인] 중
+     더 큰 할인 하나만 적용한다(중복 적용 없음). 화면에는 어떤 할인이 적용됐는지 그대로 표시한다. */
   function discountInfo(lines) {
     var promo = activePromo();
     var totals = goodsTotals(lines);
-    var none = { applied: false, code: '', type: promo.type, rate: promo.rate, amount: 0, base: 0, target: promo.target, targetLabel: promoTargetLabel(promo), label: '' };
-    if (!state.promo.valid || !promo.enabled) return none;
-    var base = 0;
     var targetLabel = promoTargetLabel(promo);
-    if (promo.target === 'gecko') {
-      base = totals.promoBaseGecko;
-    } else if (promo.target === 'supply') {
-      base = totals.promoBaseSupply;
-    } else {
-      base = totals.promoBaseTotal;
+    var tier = memberDiscount();
+
+    var promoEligible = state.promo.valid && promo.enabled;
+    var promoBase = 0;
+    if (promoEligible) {
+      if (promo.target === 'gecko') promoBase = totals.promoBaseGecko;
+      else if (promo.target === 'supply') promoBase = totals.promoBaseSupply;
+      else promoBase = totals.promoBaseTotal;
     }
-    var amount = 0;
-    if (promo.type === 'amount') {
-      amount = Math.min(base, Math.max(0, Math.round(toNumber(promo.amount))));
-    } else {
-      amount = Math.floor((base * toNumber(promo.rate)) / 100);
+    var promoAmount = 0;
+    if (promoEligible) {
+      if (promo.type === 'amount') promoAmount = Math.min(promoBase, Math.max(0, Math.round(toNumber(promo.amount))));
+      else promoAmount = Math.floor((promoBase * toNumber(promo.rate)) / 100);
+      if (promoAmount > promoBase) promoAmount = promoBase;
     }
-    if (amount > base) amount = base;
-    return {
-      applied: amount > 0,
-      code: promo.code,
-      type: promo.type,
-      rate: promo.rate,
-      amount: amount,
-      base: base,
+
+    var tierBase = totals.promoBaseTotal;
+    var tierAmount = tier ? Math.min(tierBase, Math.floor((tierBase * tier.rate) / 100)) : 0;
+
+    var info = {
+      applied: false,
+      source: '',
+      code: '',
+      type: 'rate',
+      rate: 0,
+      amount: 0,
+      base: 0,
       target: promo.target,
       targetLabel: targetLabel,
-      label: promo.code + ' ' + promoSummaryText(promo)
+      label: '',
+      tier: tier ? tier.tier : '',
+      tierRate: tier ? tier.rate : 0,
+      tierAmount: tierAmount,
+      promoAmount: promoAmount
     };
+    if (promoAmount <= 0 && tierAmount <= 0) return info;
+
+    if (tierAmount > 0 && tierAmount >= promoAmount) {
+      info.applied = true;
+      info.source = 'tier';
+      info.type = 'rate';
+      info.rate = tier.rate;
+      info.amount = tierAmount;
+      info.base = tierBase;
+      info.target = 'all';
+      info.targetLabel = '분양·용품 전체';
+      info.label = tier.label;
+      return info;
+    }
+
+    info.applied = true;
+    info.source = 'promo';
+    info.code = promo.code;
+    info.type = promo.type;
+    info.rate = promo.rate;
+    info.amount = promoAmount;
+    info.base = promoBase;
+    info.label = promo.code + ' ' + promoSummaryText(promo);
+    return info;
+  }
+
+  /* 할인 코드와 회원 등급 할인이 겹쳤을 때 왜 하나만 적용됐는지 안내한다 */
+  function discountPolicyNote(discount) {
+    if (!discount || !discount.applied) return '';
+    if (discount.source === 'promo' && discount.tierAmount > 0) {
+      return '회원 등급 할인(' + discount.tier + ' ' + discount.tierRate + '%, ' + formatPrice(discount.tierAmount) + ')보다 할인 코드(' + formatPrice(discount.promoAmount) + ')가 더 커서 할인 코드를 적용했어요. 두 할인은 중복 적용되지 않습니다.';
+    }
+    if (discount.source === 'tier' && discount.promoAmount > 0) {
+      return '할인 코드(' + formatPrice(discount.promoAmount) + ')보다 회원 등급 할인(' + discount.tier + ' ' + discount.tierRate + '%, ' + formatPrice(discount.tierAmount) + ')이 더 커서 등급 할인을 적용했어요. 두 할인은 중복 적용되지 않습니다.';
+    }
+    return '';
   }
 
   function suppliesShipping(lines) {
@@ -1414,7 +1566,9 @@
         savePromo();
       }
       state.promo.valid = isPromoValid(state.promo.code);
+      updateAccountHeader();
       renderAll();
+      refreshMember();
     }).catch(function (err) {
       state.config = normalizeConfig(null);
       state.loadError = err;
@@ -1838,6 +1992,8 @@
     if (cartTotalDiscount > 0) {
       summaryRows += '<p class="cart-discount-summary">정상가 ' + escapeHtml(formatPrice(totals.goodsTotal)) + ' → 할인가 ' + escapeHtml(formatPrice(cartFinalGoods)) + ' (총 ' + escapeHtml(formatPrice(cartTotalDiscount)) + ' 할인)</p>';
     }
+    var cartPolicyNote = discountPolicyNote(discount);
+    if (cartPolicyNote) summaryRows += '<p class="cart-ship-note discount-alt-note">' + escapeHtml(cartPolicyNote) + '</p>';
 
     var cartPromo = state.promo.valid ? findPromoByCode(state.promo.code) : null;
     var promoHtml = '<div class="promo-box">' +
@@ -2072,7 +2228,24 @@
 
     var methodOptions = '';
     var checkoutPromo = state.promo.valid ? findPromoByCode(state.promo.code) : null;
+    var memberBlock;
+    if (isLoggedIn()) {
+      var loginMem = state.member;
+      var loginRate = memberTierRate(loginMem);
+      memberBlock = '<div class="member-strip">' +
+        '<div><strong>' + escapeHtml(loginMem.nickname || loginMem.name || '') + ' (' + escapeHtml(loginMem.tier || '일반회원') + ')</strong>' +
+        '<span>' + (loginRate > 0
+          ? escapeHtml(loginMem.tier + ' ' + loginRate + '% 등급 할인이 자동 적용되고, 주문 정보가 자동 입력되었어요.')
+          : '주문 정보가 자동 입력되었어요.') + '</span></div>' +
+        '<button class="btn-tiny" type="button" data-open-mypage>마이페이지</button></div>';
+    } else {
+      memberBlock = '<div class="member-nudge">' +
+        '<div><strong>회원이시면 로그인하고 등급 할인·정보 자동입력을 받으세요</strong>' +
+        '<span>로그인하지 않아도 비회원 주문이 가능합니다.</span></div>' +
+        '<button class="btn btn-small btn-amber" type="button" data-open-login="checkout">로그인 / 회원가입</button></div>';
+    }
     var html = '<h2 class="modal-title" id="modalTitle">주문서 작성</h2>' +
+      memberBlock +
       mini +
       '<div class="promo-box">' +
       '<label class="promo-label" for="promoCode">할인 코드</label>' +
@@ -2138,6 +2311,7 @@
     var addressHint = byId('coAddressHint');
     var errorBox = byId('checkoutError');
     var summaryEl = byId('checkoutSummary');
+    var phoneInput = byId('coPhone');
 
     function currentQuote() {
       return quoteTotals(availableLines, state.checkout);
@@ -2177,6 +2351,8 @@
       } else {
         rows += '<div class="fee-row is-total"><span>최종 입금 금액</span><strong>' + escapeHtml(formatPrice(q.total)) + '</strong></div>';
       }
+      var qPolicyNote = discountPolicyNote(q.discount);
+      if (qPolicyNote) rows += '<p class="fee-total-note fee-policy-note">' + escapeHtml(qPolicyNote) + '</p>';
       summaryEl.innerHTML = rows;
 
       var need = needsAddress(q);
@@ -2270,10 +2446,18 @@
     confirmDiff.addEventListener('change', function () {
       if (confirmDiff.checked) errorBox.hidden = true;
     });
+    if (isLoggedIn()) {
+      var fillMem = state.member;
+      var fillName = fillMem.name || '';
+      if (!orderer.value.trim() && fillName) orderer.value = fillName;
+      if (!depositor.value.trim() && fillName) depositor.value = fillName;
+      if (phoneInput && !phoneInput.value.trim() && fillMem.phone) phoneInput.value = fillMem.phone;
+      if (!address.value.trim() && fillMem.address) address.value = fillMem.address;
+    }
     syncNameFields();
     renderSummary();
 
-    body.addEventListener('click', function (ev) {
+    body.onclick = function (ev) {
       var t = ev.target.closest ? ev.target.closest('button') : null;
       if (!t) return;
       if (t.hasAttribute('data-promo-apply')) {
@@ -2298,7 +2482,7 @@
         clearPromoCode();
         openCheckoutModal();
       }
-    });
+    };
 
     var form = byId('checkoutForm');
     form.addEventListener('submit', function (ev) {
@@ -2403,34 +2587,57 @@
     itemDiscounts.forEach(function (d) {
       if (d.code) codeParts.push(d.code + ' (' + d.name + ')');
     });
-    if (quote.discount.applied) codeParts.push(quote.discount.code);
+    if (quote.discount.applied && quote.discount.source === 'promo' && quote.discount.code) codeParts.push(quote.discount.code);
+    var member = isLoggedIn() ? state.member : null;
+    var memberRate = member ? memberTierRate(member) : 0;
+    var tierApplied = !!(quote.discount.applied && quote.discount.source === 'tier');
     return {
       type: 'order',
       source: 'macalidonia-site',
       orderId: orderId,
       submittedAt: now.toISOString(),
       customer: customer,
+      /* 회원 주문이면 회원 정보를 함께 보낸다. 비회원 주문은 빈 값이다. */
+      memberId: member ? member.id : '',
+      memberNickname: member ? (member.nickname || '') : '',
+      memberTier: member ? (member.tier || '') : '',
+      memberTierRate: member ? memberRate : 0,
+      member: member ? {
+        id: member.id,
+        userId: member.userId || '',
+        nickname: member.nickname || '',
+        tier: member.tier || '',
+        tierRate: memberRate
+      } : { id: '', userId: '', nickname: '', tier: '', tierRate: 0 },
       items: items,
       goodsTotal: quote.totals.goodsTotal,
       geckoTotal: quote.totals.geckoTotal,
       supplyTotal: quote.totals.supplyTotal,
       geckoCount: quote.totals.geckoCount,
-      /* 할인 코드·할인 금액: 개체 전용 코드 할인 + 일반 할인 코드 할인을 합산한 총액 (기존 시트 열과 호환) */
+      /* 할인 코드·할인 금액: 개체 전용 코드 할인 + 일반 할인 코드(또는 회원 등급) 할인을 합산한 총액 (기존 시트 열과 호환) */
       discountCode: codeParts.join(' + '),
-      discountRate: (quote.discount.applied && quote.discount.type === 'rate' && itemDiscounts.length === 0) ? quote.discount.rate : 0,
+      discountRate: (quote.discount.applied && quote.discount.source === 'promo' && quote.discount.type === 'rate' && itemDiscounts.length === 0) ? quote.discount.rate : 0,
       discountAmount: quote.totalDiscount,
       discountPercent: formatDiscountPercent(quote.totalDiscount, quote.totals.goodsTotal),
       itemDiscounts: itemDiscounts,
       itemDiscountTotal: quote.itemDiscountTotal,
+      tierDiscount: {
+        applied: tierApplied,
+        tier: tierApplied ? (quote.discount.tier || (member ? member.tier : '') || '') : '',
+        rate: tierApplied ? quote.discount.rate : 0,
+        amount: tierApplied ? quote.discount.amount : 0,
+        label: tierApplied ? quote.discount.label : ''
+      },
       promoDiscount: quote.discount.applied ? {
-        code: quote.discount.code,
+        source: quote.discount.source || 'promo',
+        code: quote.discount.code || '',
         type: quote.discount.type,
         rate: quote.discount.type === 'rate' ? quote.discount.rate : 0,
         amount: quote.discount.amount,
         base: quote.discount.base,
         target: quote.discount.target || '',
         label: quote.discount.label
-      } : { code: '', type: '', rate: 0, amount: 0, base: 0, target: '', label: '' },
+      } : { source: '', code: '', type: '', rate: 0, amount: 0, base: 0, target: '', label: '' },
       suppliesShipping: {
         fee: supply.fee,
         free: supply.free,
@@ -2503,6 +2710,7 @@
     lines.push('주문자명: ' + c.name);
     lines.push('입금자명: ' + c.depositor);
     lines.push('연락처: ' + c.phone);
+    if (order.memberId) lines.push('회원: ' + (order.memberNickname || '') + ' (' + (order.memberTier || '') + ')');
     lines.push('수령 방법: ' + c.deliveryMethod);
     if (c.geckoShippingDetail) lines.push('분양 배송: ' + c.geckoShippingDetail);
     if (c.rencomonHub) lines.push('도착 허브: ' + c.rencomonHub);
@@ -2527,7 +2735,9 @@
         lines.push('전용 코드 할인 (' + d.name + ' · ' + d.code + '): -' + formatPrice(d.amount) + (d.base > 0 ? ' (' + formatDiscountPercent(d.amount, d.base) + ')' : ''));
       });
     }
-    if (order.promoDiscount && order.promoDiscount.amount > 0) {
+    if (order.tierDiscount && order.tierDiscount.amount > 0) {
+      lines.push('등급 할인 (' + (order.tierDiscount.label || '회원 등급 할인') + '): -' + formatPrice(order.tierDiscount.amount));
+    } else if (order.promoDiscount && order.promoDiscount.amount > 0) {
       lines.push('할인: -' + formatPrice(order.promoDiscount.amount) + ' (' + order.promoDiscount.label + ')');
     } else if (order.discountAmount > 0) {
       lines.push('할인: -' + formatPrice(order.discountAmount) + ' (' + order.discountCode + (order.discountRate ? ' ' + order.discountRate + '%' : '') + ')');
@@ -2559,7 +2769,8 @@
       html = '<div class="result-view">' +
         '<div class="result-icon"><svg viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></div>' +
         '<h2 class="result-title" id="modalTitle">주문이 접수되었습니다</h2>' +
-        '<p class="result-sub">주문번호 <strong>' + escapeHtml(order.orderId) + '</strong><br />아래 계좌로 주문 금액을 입금해 주세요. 입금 확인 후 오픈채팅으로 연락드립니다.</p>' +
+        '<p class="result-sub">주문번호 <strong>' + escapeHtml(order.orderId) + '</strong><br />아래 계좌로 주문 금액을 입금해 주세요. 입금 확인 후 오픈채팅으로 연락드립니다.' +
+        (order.memberId ? '<br /><span class="result-member-note">주문 상태는 마이페이지 → 주문내역에서 확인하실 수 있습니다.</span>' : '') + '</p>' +
         '<div class="bank-panel">' +
         '<div class="bank-panel-info"><span class="bank-panel-label">입금 계좌</span>' +
         '<span class="bank-panel-number">' + escapeHtml(cfg.bank.bankName + ' ' + cfg.bank.accountNumber) + '</span>' +
@@ -2576,6 +2787,8 @@
       state.cart = [];
       saveCart();
       updateCartBadge();
+      state.myOrdersLoaded = false;
+      state.myOrders = null;
     } else {
       var subtitle = error === 'no-webhook'
         ? '아래 주문 내역을 복사해서 카카오톡 오픈톡으로 보내 주세요. 입금 확인 후 안내드립니다.'
@@ -2615,6 +2828,606 @@
 
   function submitted(ok, order, error) {
     showOrderResult(ok, order, error);
+  }
+
+  /* =========================================================
+     회원 기능 — 로그인/회원가입 · 마이페이지 · 내 주문내역
+     (Google Apps Script 웹훅의 type 별 요청으로 처리)
+     ========================================================= */
+  function callMemberApi(payload) {
+    var url = state.config && state.config.orderWebhookUrl;
+    if (!isWebhookConfigured(url)) {
+      return Promise.resolve({ ok: false, code: 'NO_WEBHOOK', error: 'no-webhook' });
+    }
+    var body = Object.assign({ source: 'macalidonia-site' }, payload || {});
+    return fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+      body: JSON.stringify(body),
+      redirect: 'follow'
+    }).then(function (res) {
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      return res.text();
+    }).then(function (text) {
+      var data = null;
+      try { data = JSON.parse(text); } catch (e) { data = null; }
+      if (!data || typeof data !== 'object') {
+        return { ok: false, code: 'BAD_RESPONSE', error: '서버 응답을 읽지 못했어요. 잠시 후 다시 시도해 주세요.' };
+      }
+      if (data.apiVersion !== AUTH_API_VERSION) {
+        /* 아직 새 버전으로 배포되지 않은 구버전 웹훅 → 깨진 에러 대신 안내 */
+        return { ok: false, code: 'SERVER_NOT_READY', error: SERVER_NOT_READY_MSG };
+      }
+      return data;
+    }).catch(function (err) {
+      return { ok: false, code: 'NETWORK', error: err && err.message ? err.message : 'network-error' };
+    });
+  }
+
+  function memberApiErrorText(res) {
+    if (!res) return '요청을 처리하지 못했어요. 잠시 후 다시 시도해 주세요.';
+    if (res.code === 'SERVER_NOT_READY') return SERVER_NOT_READY_MSG;
+    if (res.code === 'NO_WEBHOOK') return '회원 기능 서버가 아직 연결되지 않았어요. 비회원 주문은 그대로 가능합니다.';
+    if (res.code === 'NETWORK') return '연결에 실패했어요. 인터넷 연결을 확인하고 잠시 후 다시 시도해 주세요.';
+    return res.error || '요청을 처리하지 못했어요. 잠시 후 다시 시도해 주세요.';
+  }
+
+  function updateAccountHeader() {
+    var btn = byId('accountBtn');
+    if (!btn) return;
+    if (isLoggedIn()) {
+      var m = state.member;
+      var nick = m.nickname || m.name || '회원';
+      btn.classList.add('is-member');
+      btn.setAttribute('aria-label', '마이페이지 열기 — ' + nick + ' (' + (m.tier || '회원') + ')');
+      btn.innerHTML = '<span class="acct-nick">' + escapeHtml(nick) + '</span><span class="acct-tier"> (' + escapeHtml(m.tier || '회원') + ')</span>';
+    } else {
+      btn.classList.remove('is-member');
+      btn.setAttribute('aria-label', '로그인 또는 회원가입');
+      btn.innerHTML = '<span class="acct-label">로그인 / 회원가입</span>';
+    }
+  }
+
+  function refreshMember() {
+    updateAccountHeader();
+    if (!state.authToken) return Promise.resolve();
+    if (!isWebhookConfigured(state.config && state.config.orderWebhookUrl)) return Promise.resolve();
+    return callMemberApi({ type: 'me', token: state.authToken }).then(function (res) {
+      if (res.ok && res.member) {
+        state.member = res.member;
+        saveMemberCache(state.member);
+        updateAccountHeader();
+        renderAll();
+      } else if (res.code === 'AUTH' || res.code === 'ACCOUNT_DISABLED') {
+        saveMemberToken('');
+        state.member = null;
+        saveMemberCache(null);
+        updateAccountHeader();
+        renderAll();
+      }
+    });
+  }
+
+  function applyMemberAuth(token, member) {
+    saveMemberToken(token);
+    state.member = member || null;
+    saveMemberCache(state.member);
+    state.myOrders = null;
+    state.myOrdersLoaded = false;
+    state.myOrdersError = '';
+    updateAccountHeader();
+    renderAll();
+  }
+
+  function logoutMember() {
+    saveMemberToken('');
+    state.member = null;
+    saveMemberCache(null);
+    state.myOrders = null;
+    state.myOrdersLoaded = false;
+    state.myOrdersError = '';
+    state.mypageNotice = null;
+    updateAccountHeader();
+    renderAll();
+  }
+
+  function sessionExpired() {
+    saveMemberToken('');
+    state.member = null;
+    saveMemberCache(null);
+    state.myOrders = null;
+    state.myOrdersLoaded = false;
+    state.mypageNotice = null;
+    state.authNotice = '로그인이 만료되었습니다. 다시 로그인해 주세요.';
+    updateAccountHeader();
+    renderAll();
+    openAuthModal('login');
+  }
+
+  function setBtnBusy(btn, busyText) {
+    if (!btn) return;
+    if (busyText) {
+      if (!btn.getAttribute('data-normal-label')) btn.setAttribute('data-normal-label', btn.textContent);
+      btn.disabled = true;
+      btn.textContent = busyText;
+    } else {
+      btn.disabled = false;
+      var normal = btn.getAttribute('data-normal-label');
+      if (normal) btn.textContent = normal;
+    }
+  }
+
+  function showFormError(id, msg, focusEl) {
+    var el = byId(id);
+    if (el) {
+      el.textContent = msg;
+      el.hidden = false;
+      if (typeof el.scrollIntoView === 'function') el.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    }
+    if (focusEl && typeof focusEl.focus === 'function') {
+      try { focusEl.focus(); } catch (e) { /* ignore */ }
+    }
+  }
+
+  function finishAfterAuth() {
+    var next = state.afterLogin;
+    state.afterLogin = '';
+    if (next === 'checkout') openCheckoutModal();
+    else if (next === 'cart') openCartModal();
+    else closeModal();
+  }
+
+  /* ---------- 로그인 / 회원가입 모달 ---------- */
+  function openAuthModal(mode) {
+    var m = String(mode || 'login');
+    state.authMode = (m === 'register' || m === 'reset') ? m : 'login';
+    state.modal = { type: 'auth' };
+    if (state.authMode !== 'reset') state.authNotice = state.authNotice || '';
+    renderAuthModal();
+  }
+
+  function loginPaneHtml() {
+    return '<form id="loginForm" novalidate>' +
+      '<div class="form-field"><label for="loginId">아이디 또는 이메일<span class="req">*</span></label>' +
+      '<input class="text-input" id="loginId" type="text" autocomplete="username" autocapitalize="off" spellcheck="false" placeholder="아이디 또는 가입 이메일" /></div>' +
+      '<div class="form-field"><label for="loginPw">비밀번호<span class="req">*</span></label>' +
+      '<input class="text-input" id="loginPw" type="password" autocomplete="current-password" placeholder="비밀번호" /></div>' +
+      '<div id="loginError" class="form-error" hidden></div>' +
+      '<div class="modal-actions">' +
+      '<button class="btn btn-primary btn-block" type="submit" id="loginSubmit">로그인</button>' +
+      '<div class="auth-links">' +
+      '<button class="btn-link" type="button" data-auth-reset-pane>비밀번호를 잊으셨나요?</button>' +
+      '<span>아직 회원이 아니신가요? <button class="btn-link" type="button" data-auth-tab="register">회원가입</button></span>' +
+      '</div></div>' +
+      '<p class="auth-guest-note">로그인하지 않아도 비회원 주문이 가능합니다.</p>' +
+      '</form>';
+  }
+
+  function resetPaneHtml() {
+    return '<form id="resetForm" novalidate>' +
+      '<p class="auth-note">가입하신 이메일로 임시 비밀번호를 보내드려요.</p>' +
+      '<div class="form-field"><label for="resetEmail">가입 이메일<span class="req">*</span></label>' +
+      '<input class="text-input" id="resetEmail" type="email" inputmode="email" autocomplete="email" placeholder="example@email.com" /></div>' +
+      '<div id="resetError" class="form-error" hidden></div>' +
+      '<div id="resetSuccess" class="auth-success" hidden></div>' +
+      '<div class="modal-actions">' +
+      '<button class="btn btn-primary btn-block" type="submit" id="resetSubmit">임시 비밀번호 받기</button>' +
+      '<button class="btn-link" type="button" data-auth-back-login>← 로그인으로 돌아가기</button>' +
+      '</div></form>';
+  }
+
+  function registerPaneHtml() {
+    return '<form id="registerForm" novalidate>' +
+      '<div class="form-row-2">' +
+      '<div class="form-field"><label for="regId">아이디<span class="req">*</span></label>' +
+      '<input class="text-input" id="regId" type="text" maxlength="20" autocapitalize="off" autocomplete="username" spellcheck="false" placeholder="영문 소문자·숫자 4자 이상" /></div>' +
+      '<div class="form-field"><label for="regEmail">이메일<span class="req">*</span></label>' +
+      '<input class="text-input" id="regEmail" type="email" inputmode="email" autocomplete="email" placeholder="비밀번호 찾기에 사용" /></div>' +
+      '</div>' +
+      '<div class="form-row-2">' +
+      '<div class="form-field"><label for="regPw">비밀번호<span class="req">*</span></label>' +
+      '<input class="text-input" id="regPw" type="password" autocomplete="new-password" placeholder="6자 이상" /></div>' +
+      '<div class="form-field"><label for="regPw2">비밀번호 확인<span class="req">*</span></label>' +
+      '<input class="text-input" id="regPw2" type="password" autocomplete="new-password" placeholder="한 번 더 입력" /></div>' +
+      '</div>' +
+      '<div class="form-row-2">' +
+      '<div class="form-field"><label for="regName">본명<span class="req">*</span></label>' +
+      '<input class="text-input" id="regName" type="text" autocomplete="name" placeholder="실명" /></div>' +
+      '<div class="form-field"><label for="regNick">닉네임<span class="req">*</span></label>' +
+      '<input class="text-input" id="regNick" type="text" maxlength="20" placeholder="닉네임" /></div>' +
+      '</div>' +
+      '<p class="form-hint auth-nick-hint">오픈톡방 참여 중이시면 톡방 닉네임과 동일하게 입력해 주세요. 미참여 시 자유롭게 입력하시면 됩니다.</p>' +
+      '<div class="form-field"><label id="regChatLabel">오픈톡방 참여 여부<span class="req">*</span></label>' +
+      '<div class="radio-cards" role="radiogroup" aria-labelledby="regChatLabel">' +
+      '<label class="radio-card"><input type="radio" name="regChat" value="yes" />' +
+      '<span><strong>참여 중</strong><small>톡방 닉네임과 동일하게 입력</small></span></label>' +
+      '<label class="radio-card"><input type="radio" name="regChat" value="no" />' +
+      '<span><strong>미참여</strong><small>닉네임 자유롭게 입력</small></span></label>' +
+      '</div></div>' +
+      '<div class="form-row-2">' +
+      '<div class="form-field"><label for="regBirth">생년월일<span class="req">*</span></label>' +
+      '<input class="text-input" id="regBirth" type="date" />' +
+      '<p class="form-hint">생일 쿠폰 발급 시 사용됩니다.</p></div>' +
+      '<div class="form-field"><label for="regPhone">휴대폰 번호<span class="req">*</span></label>' +
+      '<input class="text-input" id="regPhone" type="tel" inputmode="tel" autocomplete="tel" placeholder="010-0000-0000" /></div>' +
+      '</div>' +
+      '<div class="form-field"><label for="regAddrBase">주소<span class="req">*</span></label>' +
+      '<input class="text-input" id="regAddrBase" type="text" autocomplete="street-address" placeholder="기본 주소 (도로명)" />' +
+      '<input class="text-input auth-addr-detail" id="regAddrDetail" type="text" autocomplete="address-line2" placeholder="상세 주소 (동·호수 등)" /></div>' +
+      '<div class="form-field auth-consents">' +
+      '<label class="check-row"><input type="checkbox" id="regPrivacy" /> <span>[필수] 개인정보 수집·이용에 동의합니다.</span></label>' +
+      '<details class="auth-privacy"><summary>수집 항목·이용 목적 보기</summary>' +
+      '<p>수집 항목: 아이디, 비밀번호, 이메일, 본명, 닉네임, 오픈톡방 참여 여부, 생년월일, 휴대폰 번호, 주소. 이용 목적: 회원 관리, 주문·배송 안내, 생일 쿠폰 발급. 보유 기간: 회원 탈퇴 시까지.</p></details>' +
+      '<label class="check-row"><input type="checkbox" id="regSms" /> <span>[선택] 신규 개체·생일 쿠폰 문자(SMS) 수신에 동의합니다.</span></label>' +
+      '</div>' +
+      '<div id="registerError" class="form-error" hidden></div>' +
+      '<div class="modal-actions">' +
+      '<button class="btn btn-primary btn-block" type="submit" id="registerSubmit">가입하기</button>' +
+      '<div class="auth-links"><span>이미 회원이신가요? <button class="btn-link" type="button" data-auth-tab="login">로그인</button></span></div>' +
+      '</div></form>';
+  }
+
+  function renderAuthModal() {
+    var mode = state.authMode;
+    var tab = mode === 'register' ? 'register' : 'login';
+    var html = '<div class="auth-modal">' +
+      '<h2 class="modal-title" id="modalTitle">' + (tab === 'register' ? '회원가입' : (mode === 'reset' ? '비밀번호 찾기' : '로그인')) + '</h2>' +
+      '<div class="auth-tabs" role="tablist">' +
+      '<button class="auth-tab' + (tab === 'login' ? ' is-active' : '') + '" type="button" role="tab" aria-selected="' + (tab === 'login' ? 'true' : 'false') + '" data-auth-tab="login">로그인</button>' +
+      '<button class="auth-tab' + (tab === 'register' ? ' is-active' : '') + '" type="button" role="tab" aria-selected="' + (tab === 'register' ? 'true' : 'false') + '" data-auth-tab="register">회원가입</button>' +
+      '</div>' +
+      (state.authNotice ? '<div class="auth-notice">' + escapeHtml(state.authNotice) + '</div>' : '') +
+      '<div id="authPane">' + (mode === 'register' ? registerPaneHtml() : (mode === 'reset' ? resetPaneHtml() : loginPaneHtml())) + '</div>' +
+      '</div>';
+    openModal(html);
+    bindAuthModal();
+  }
+
+  function bindAuthModal() {
+    var body = byId('modalBody');
+    if (!body) return;
+    body.onclick = function (ev) {
+      var t = ev.target.closest ? ev.target.closest('button') : null;
+      if (!t) return;
+      if (t.hasAttribute('data-auth-tab')) {
+        state.authMode = t.getAttribute('data-auth-tab') === 'register' ? 'register' : 'login';
+        state.authNotice = '';
+        renderAuthModal();
+        return;
+      }
+      if (t.hasAttribute('data-auth-reset-pane')) {
+        state.authMode = 'reset';
+        state.authNotice = '';
+        renderAuthModal();
+        return;
+      }
+      if (t.hasAttribute('data-auth-back-login')) {
+        state.authMode = 'login';
+        renderAuthModal();
+      }
+    };
+    var loginForm = byId('loginForm');
+    if (loginForm) loginForm.addEventListener('submit', handleLoginSubmit);
+    var regForm = byId('registerForm');
+    if (regForm) regForm.addEventListener('submit', handleRegisterSubmit);
+    var resetForm = byId('resetForm');
+    if (resetForm) resetForm.addEventListener('submit', handleResetSubmit);
+    var regIdEl = byId('regId');
+    if (regIdEl) {
+      regIdEl.addEventListener('input', function () {
+        var v = String(regIdEl.value || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+        if (v !== regIdEl.value) regIdEl.value = v;
+      });
+    }
+  }
+
+  function handleLoginSubmit(ev) {
+    ev.preventDefault();
+    var idEl = byId('loginId');
+    var pwEl = byId('loginPw');
+    var id = idEl ? idEl.value.trim() : '';
+    var pw = pwEl ? pwEl.value : '';
+    var errEl = byId('loginError');
+    if (errEl) errEl.hidden = true;
+    if (!id) { showFormError('loginError', '아이디 또는 이메일을 입력해 주세요.', idEl); return; }
+    if (!pw) { showFormError('loginError', '비밀번호를 입력해 주세요.', pwEl); return; }
+    var btn = byId('loginSubmit');
+    setBtnBusy(btn, '로그인 중…');
+    callMemberApi({ type: 'login', userId: id, password: pw }).then(function (res) {
+      setBtnBusy(btn, '');
+      if (!res.ok) {
+        showFormError('loginError', memberApiErrorText(res), res.code === 'VALIDATION' ? idEl : pwEl);
+        return;
+      }
+      applyMemberAuth(res.token, res.member);
+      toast('로그인되었습니다. ' + (res.member && res.member.nickname ? res.member.nickname + '님, 환영합니다.' : '환영합니다.'));
+      finishAfterAuth();
+    });
+  }
+
+  function handleRegisterSubmit(ev) {
+    ev.preventDefault();
+    var body = byId('modalBody');
+    var errId = 'registerError';
+    var errEl = byId(errId);
+    if (errEl) errEl.hidden = true;
+    var userId = (byId('regId').value || '').trim().toLowerCase();
+    var email = (byId('regEmail').value || '').trim();
+    var pw = byId('regPw').value || '';
+    var pw2 = byId('regPw2').value || '';
+    var name = (byId('regName').value || '').trim();
+    var nickname = (byId('regNick').value || '').trim();
+    var chatEl = body ? body.querySelector('input[name="regChat"]:checked') : null;
+    var birth = (byId('regBirth').value || '').trim();
+    var phone = (byId('regPhone').value || '').trim();
+    var addrBase = (byId('regAddrBase').value || '').trim();
+    var addrDetail = (byId('regAddrDetail').value || '').trim();
+    var privacyEl = byId('regPrivacy');
+    var smsEl = byId('regSms');
+
+    if (!/^[a-z0-9]{4,20}$/.test(userId)) { showFormError(errId, '아이디는 영문 소문자·숫자 4자 이상(20자 이내)으로 입력해 주세요.', byId('regId')); return; }
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) { showFormError(errId, '이메일 주소를 올바르게 입력해 주세요. (비밀번호 찾기에 사용됩니다)', byId('regEmail')); return; }
+    if (pw.length < 6) { showFormError(errId, '비밀번호는 6자 이상 입력해 주세요.', byId('regPw')); return; }
+    if (pw !== pw2) { showFormError(errId, '비밀번호 확인이 일치하지 않습니다.', byId('regPw2')); return; }
+    if (!name) { showFormError(errId, '본명을 입력해 주세요.', byId('regName')); return; }
+    if (!nickname) { showFormError(errId, '닉네임을 입력해 주세요.', byId('regNick')); return; }
+    if (!chatEl) { showFormError(errId, '오픈톡방 참여 여부를 선택해 주세요.'); return; }
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(birth)) { showFormError(errId, '생년월일을 선택해 주세요.', byId('regBirth')); return; }
+    var digits = phone.replace(/[^0-9]/g, '');
+    if (!(digits.length >= 9 && digits.length <= 11)) { showFormError(errId, '휴대폰 번호를 올바르게 입력해 주세요. (예: 010-1234-5678)', byId('regPhone')); return; }
+    if (!addrBase) { showFormError(errId, '기본 주소를 입력해 주세요.', byId('regAddrBase')); return; }
+    if (!addrDetail) { showFormError(errId, '상세 주소를 입력해 주세요.', byId('regAddrDetail')); return; }
+    if (!privacyEl || !privacyEl.checked) { showFormError(errId, '개인정보 수집·이용 동의에 체크해 주세요.', privacyEl); return; }
+
+    var btn = byId('registerSubmit');
+    setBtnBusy(btn, '가입 중…');
+    callMemberApi({
+      type: 'register', userId: userId, password: pw, email: email, name: name, nickname: nickname,
+      kakaoChat: chatEl.value === 'yes', birthDate: birth, phone: phone,
+      address: addrBase + ' ' + addrDetail, smsConsent: !!(smsEl && smsEl.checked), privacyConsent: true
+    }).then(function (res) {
+      setBtnBusy(btn, '');
+      if (!res.ok) { showFormError(errId, memberApiErrorText(res)); return; }
+      applyMemberAuth(res.token, res.member);
+      toast('회원가입이 완료되었습니다. ' + (res.member && res.member.nickname ? res.member.nickname + '님, 환영합니다!' : '환영합니다!'));
+      if (state.afterLogin === 'checkout') finishAfterAuth();
+      else closeModal();
+    });
+  }
+
+  function handleResetSubmit(ev) {
+    ev.preventDefault();
+    var emailEl = byId('resetEmail');
+    var email = emailEl ? emailEl.value.trim() : '';
+    var errEl = byId('resetError');
+    var okEl = byId('resetSuccess');
+    if (errEl) errEl.hidden = true;
+    if (okEl) okEl.hidden = true;
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) { showFormError('resetError', '이메일 주소를 올바르게 입력해 주세요.', emailEl); return; }
+    var btn = byId('resetSubmit');
+    setBtnBusy(btn, '보내는 중…');
+    callMemberApi({ type: 'resetPassword', email: email }).then(function (res) {
+      setBtnBusy(btn, '');
+      if (!res.ok) { showFormError('resetError', memberApiErrorText(res), emailEl); return; }
+      if (okEl) {
+        okEl.textContent = res.message || '가입된 이메일로 임시 비밀번호를 보냈습니다.';
+        okEl.hidden = false;
+      }
+    });
+  }
+
+  /* ---------- 마이페이지 모달 ---------- */
+  function openMyPageModal(tab) {
+    if (!isLoggedIn()) {
+      state.authNotice = '로그인이 필요합니다.';
+      openAuthModal('login');
+      return;
+    }
+    state.mypageTab = tab === 'orders' ? 'orders' : 'profile';
+    state.mypageNotice = null;
+    state.modal = { type: 'mypage' };
+    renderMyPageModal();
+    if (state.mypageTab === 'orders') loadMyOrders(false);
+  }
+
+  function myProfilePaneHtml(m, rate) {
+    return '<form id="myProfileForm" novalidate>' +
+      '<div class="mypage-info-grid">' +
+      '<div class="mypage-info"><span>아이디</span><strong>' + escapeHtml(m.userId || '') + '</strong></div>' +
+      '<div class="mypage-info"><span>본명</span><strong>' + escapeHtml(m.name || '') + '</strong></div>' +
+      '<div class="mypage-info"><span>등급</span><strong>' + escapeHtml(m.tier || '일반회원') + (rate > 0 ? ' (' + rate + '% 할인)' : ' (할인 없음)') + '</strong></div>' +
+      '<div class="mypage-info"><span>생년월일</span><strong>' + escapeHtml(formatDate(m.birthDate) || '-') + '</strong></div>' +
+      '<div class="mypage-info"><span>이메일</span><strong>' + escapeHtml(m.email || '') + '</strong></div>' +
+      '<div class="mypage-info"><span>오픈톡방</span><strong>' + (m.kakaoChat ? '참여 중' : '미참여') + '</strong></div>' +
+      '</div>' +
+      '<div class="form-field"><label for="myNick">닉네임<span class="req">*</span></label>' +
+      '<input class="text-input" id="myNick" type="text" maxlength="20" value="' + escapeHtml(m.nickname || '') + '" /></div>' +
+      '<div class="form-field"><label for="myPhone">휴대폰 번호<span class="req">*</span></label>' +
+      '<input class="text-input" id="myPhone" type="tel" inputmode="tel" value="' + escapeHtml(m.phone || '') + '" /></div>' +
+      '<div class="form-field"><label for="myAddress">주소<span class="req">*</span></label>' +
+      '<textarea class="textarea-input" id="myAddress" rows="2">' + escapeHtml(m.address || '') + '</textarea></div>' +
+      '<div class="form-field">' +
+      '<label class="check-row"><input type="checkbox" id="mySms"' + (m.smsConsent ? ' checked' : '') + ' /> <span>신규 개체·생일 쿠폰 문자(SMS) 수신 동의</span></label>' +
+      '<p class="form-hint">가입 시 입력하신 정보를 바꾸실 수 있어요. 아이디·본명·생년월일 변경은 오픈채팅으로 문의해 주세요.</p></div>' +
+      '<div id="myProfileError" class="form-error" hidden></div>' +
+      '<div class="modal-actions">' +
+      '<button class="btn btn-primary btn-block" type="submit" id="myProfileSave">내 정보 저장</button>' +
+      '<button class="btn-link" type="button" data-logout>로그아웃</button>' +
+      '</div></form>';
+  }
+
+  function orderStatusClass(status) {
+    var s = String(status || '');
+    if (s.indexOf('완료') >= 0) return 'is-paid';
+    if (s.indexOf('대기') >= 0) return 'is-wait';
+    return 'is-etc';
+  }
+
+  function orderCardHtml(o) {
+    var items = Array.isArray(o.items) ? o.items : [];
+    var itemsHtml = items.map(function (it) {
+      return '<li><span class="order-item-name">' + escapeHtml(it.name) + ' × ' + (it.qty || 1) +
+        (it.options ? '<small>' + escapeHtml(it.options) + '</small>' : '') + '</span>' +
+        '<span class="order-item-price">' + escapeHtml(formatPrice(it.amount)) + '</span></li>';
+    }).join('');
+    var discount = toNumber(o.discountAmount);
+    var fees = '';
+    if (discount > 0) {
+      var label = toNumber(o.tierDiscount) > 0
+        ? ('회원 등급 할인' + (o.memberTier ? ' · ' + o.memberTier : ''))
+        : (o.discountCode || '할인 코드');
+      fees += '<div class="order-fee-row"><span>상품 금액</span><span>' + escapeHtml(formatPrice(o.goodsTotal)) + '</span></div>' +
+        '<div class="order-fee-row is-discount"><span>할인 (' + escapeHtml(label) + ')</span><span>-' + escapeHtml(formatPrice(discount)) + '</span></div>';
+    }
+    var shipFee = toNumber(o.suppliesFee) + toNumber(o.geckoFee);
+    if (shipFee > 0) {
+      fees += '<div class="order-fee-row"><span>배송비</span><span>' + escapeHtml(formatPrice(shipFee)) + '</span></div>';
+    }
+    return '<div class="order-card" data-order-id="' + escapeHtml(o.orderId) + '">' +
+      '<div class="order-card-head">' +
+      '<span class="order-date">' + escapeHtml(o.orderedAt || '') + '</span>' +
+      '<span class="order-status ' + orderStatusClass(o.status) + '">' + escapeHtml(o.status || '입금대기') + '</span>' +
+      '</div>' +
+      '<p class="order-id">' + escapeHtml(o.orderId) + '</p>' +
+      '<ul class="order-items">' + itemsHtml + '</ul>' +
+      '<div class="order-fees">' + fees +
+      '<div class="order-fee-row is-total"><span>결제 금액</span><strong>' + escapeHtml(formatPrice(o.total)) + '</strong></div>' +
+      '</div>' +
+      (o.deliveryMethod ? '<p class="order-sub">수령 방법: ' + escapeHtml(o.deliveryMethod) + '</p>' : '') +
+      '</div>';
+  }
+
+  function myOrdersPaneHtml() {
+    if (state.myOrdersLoading) {
+      return '<div class="mypage-empty"><div class="spinner" aria-hidden="true"></div><p>주문내역을 불러오는 중…</p></div>';
+    }
+    if (state.myOrdersError) {
+      return '<div class="mypage-empty"><strong>주문내역을 불러오지 못했어요</strong><p>' + escapeHtml(state.myOrdersError) + '</p>' +
+        '<button class="btn btn-small btn-outline" type="button" data-orders-refresh>다시 시도</button></div>';
+    }
+    if (!state.myOrdersLoaded) {
+      return '<div class="mypage-empty"><div class="spinner" aria-hidden="true"></div><p>주문내역을 불러오는 중…</p></div>';
+    }
+    var orders = Array.isArray(state.myOrders) ? state.myOrders : [];
+    if (!orders.length) {
+      return '<div class="mypage-empty"><strong>아직 주문내역이 없어요</strong><p>주문하시면 이곳에서 주문 상태를 확인하실 수 있습니다.</p></div>';
+    }
+    var html = '<div class="mypage-orders-meta"><span>총 ' + orders.length + '건</span>' +
+      '<button class="btn-tiny" type="button" data-orders-refresh>새로고침</button></div><div class="order-cards">';
+    orders.forEach(function (o) { html += orderCardHtml(o); });
+    html += '</div>';
+    return html;
+  }
+
+  function renderMyPageModal() {
+    if (!isLoggedIn()) return;
+    var m = state.member;
+    var rate = memberTierRate(m);
+    var tab = state.mypageTab;
+    var html = '<h2 class="modal-title" id="modalTitle">마이페이지</h2>' +
+      '<div class="mypage-card">' +
+      '<div class="mypage-avatar" aria-hidden="true">' + escapeHtml(String(m.nickname || m.name || '회').slice(0, 1)) + '</div>' +
+      '<div class="mypage-card-info">' +
+      '<strong>' + escapeHtml(m.nickname || '') + '</strong>' +
+      '<span class="tier-badge">' + escapeHtml(m.tier || '일반회원') + (rate > 0 ? ' · ' + rate + '% 할인' : '') + '</span>' +
+      '<p>' + escapeHtml(m.name || '') + ' · @' + escapeHtml(m.userId || '') + '</p>' +
+      '</div></div>' +
+      '<div class="auth-tabs mypage-tabs" role="tablist">' +
+      '<button class="auth-tab' + (tab === 'profile' ? ' is-active' : '') + '" type="button" role="tab" aria-selected="' + (tab === 'profile' ? 'true' : 'false') + '" data-mypage-tab="profile">내 정보</button>' +
+      '<button class="auth-tab' + (tab === 'orders' ? ' is-active' : '') + '" type="button" role="tab" aria-selected="' + (tab === 'orders' ? 'true' : 'false') + '" data-mypage-tab="orders">내 주문내역</button>' +
+      '</div>' +
+      (state.mypageNotice ? '<div class="admin-msg is-ok">' + escapeHtml(state.mypageNotice) + '</div>' : '') +
+      '<div id="mypagePane">' + (tab === 'orders' ? myOrdersPaneHtml() : myProfilePaneHtml(m, rate)) + '</div>';
+    openModal(html);
+    bindMyPageModal();
+  }
+
+  function bindMyPageModal() {
+    var body = byId('modalBody');
+    if (!body) return;
+    body.onclick = function (ev) {
+      var t = ev.target.closest ? ev.target.closest('button') : null;
+      if (!t) return;
+      if (t.hasAttribute('data-mypage-tab')) {
+        state.mypageTab = t.getAttribute('data-mypage-tab') === 'orders' ? 'orders' : 'profile';
+        state.mypageNotice = null;
+        renderMyPageModal();
+        if (state.mypageTab === 'orders' && !state.myOrdersLoaded) loadMyOrders(false);
+        return;
+      }
+      if (t.hasAttribute('data-orders-refresh')) {
+        state.myOrdersLoaded = false;
+        loadMyOrders(true);
+        return;
+      }
+      if (t.hasAttribute('data-logout')) {
+        logoutMember();
+        closeModal();
+        toast('로그아웃되었습니다.');
+      }
+    };
+    var form = byId('myProfileForm');
+    if (form) form.addEventListener('submit', handleProfileSubmit);
+  }
+
+  function handleProfileSubmit(ev) {
+    ev.preventDefault();
+    var errId = 'myProfileError';
+    var errEl = byId(errId);
+    if (errEl) errEl.hidden = true;
+    var nick = (byId('myNick').value || '').trim();
+    var phone = (byId('myPhone').value || '').trim();
+    var addr = (byId('myAddress').value || '').trim();
+    var sms = byId('mySms');
+    var digits = phone.replace(/[^0-9]/g, '');
+    if (!nick) { showFormError(errId, '닉네임을 입력해 주세요.', byId('myNick')); return; }
+    if (!(digits.length >= 9 && digits.length <= 11)) { showFormError(errId, '휴대폰 번호를 올바르게 입력해 주세요. (예: 010-1234-5678)', byId('myPhone')); return; }
+    if (!addr) { showFormError(errId, '주소를 입력해 주세요.', byId('myAddress')); return; }
+    var btn = byId('myProfileSave');
+    setBtnBusy(btn, '저장 중…');
+    callMemberApi({
+      type: 'updateProfile', token: state.authToken, nickname: nick, phone: phone, address: addr,
+      smsConsent: !!(sms && sms.checked)
+    }).then(function (res) {
+      setBtnBusy(btn, '');
+      if (!res.ok) {
+        if (res.code === 'AUTH') { sessionExpired(); return; }
+        showFormError(errId, memberApiErrorText(res));
+        return;
+      }
+      state.member = res.member;
+      saveMemberCache(state.member);
+      state.mypageNotice = '내 정보를 저장했습니다.';
+      updateAccountHeader();
+      renderAll();
+      renderMyPageModal();
+      toast('내 정보를 저장했습니다.');
+    });
+  }
+
+  function loadMyOrders() {
+    if (!isLoggedIn() || state.myOrdersLoading) return;
+    state.myOrdersLoading = true;
+    state.myOrdersError = '';
+    if (state.modal && state.modal.type === 'mypage' && state.mypageTab === 'orders') renderMyPageModal();
+    callMemberApi({ type: 'myOrders', token: state.authToken }).then(function (res) {
+      state.myOrdersLoading = false;
+      if (!res.ok) {
+        if (res.code === 'AUTH') { sessionExpired(); return; }
+        state.myOrdersLoaded = true;
+        state.myOrdersError = memberApiErrorText(res);
+      } else {
+        if (res.member) {
+          state.member = res.member;
+          saveMemberCache(state.member);
+          updateAccountHeader();
+        }
+        state.myOrders = Array.isArray(res.orders) ? res.orders : [];
+        state.myOrdersError = '';
+        state.myOrdersLoaded = true;
+      }
+      if (state.modal && state.modal.type === 'mypage' && state.mypageTab === 'orders') renderMyPageModal();
+    });
   }
 
   /* ---------- admin route ---------- */
@@ -2671,6 +3484,23 @@
       }
       if (target.closest('#cartOpenBtn')) {
         openCartModal();
+        return;
+      }
+      if (target.closest('#accountBtn')) {
+        if (isLoggedIn()) openMyPageModal('profile');
+        else { state.afterLogin = ''; state.authNotice = ''; openAuthModal('login'); }
+        return;
+      }
+      var loginTrigger = target.closest('[data-open-login]');
+      if (loginTrigger) {
+        state.afterLogin = loginTrigger.getAttribute('data-open-login') || '';
+        state.authNotice = '';
+        openAuthModal('login');
+        return;
+      }
+      var mypageTrigger = target.closest('[data-open-mypage]');
+      if (mypageTrigger) {
+        openMyPageModal('profile');
         return;
       }
       if (target.closest('#adminLockBtn')) {
@@ -2773,6 +3603,7 @@
     applyConfigToStatic();
     loadPromo();
     loadItemCodes();
+    loadMemberToken();
     bindEvents();
     handleRoute();
     loadData();
@@ -2819,6 +3650,25 @@
     __shippingLoaded: function () { return !!state.shipping; },
     __quoteForTest: function (cartLines) {
       return quoteTotals(cartLines, state.checkout);
+    },
+    __memberStateForTest: function () {
+      return {
+        member: state.member,
+        authToken: state.authToken,
+        mypageTab: state.mypageTab,
+        myOrders: state.myOrders,
+        myOrdersLoaded: state.myOrdersLoaded,
+        myOrdersError: state.myOrdersError,
+        authMode: state.authMode,
+        afterLogin: state.afterLogin
+      };
+    },
+    __setMemberForTest: function (member, token) {
+      if (member) applyMemberAuth(token || 'test-token', member);
+      else logoutMember();
+    },
+    __memberDiscountForTest: function () {
+      return memberDiscount();
     }
   };
 
