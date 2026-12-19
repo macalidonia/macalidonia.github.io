@@ -10,7 +10,7 @@
   "orderNotice": "주문자명과 입금자명을 꼭 동일하게 입력해 주세요.",
   "openChatUrl": "https://open.kakao.com/o/pZ5LiPVi",
   "directChatUrl": "https://open.kakao.com/me/makalidonia",
-  "orderWebhookUrl": "https://script.google.com/macros/s/AKfycbxEJvoB3ua55mpotCAjP4kJLz85frx56EHg7aLvI3XVODgq331iW7DZwFLwgnh2o9ft/exec",
+  "orderWebhookUrl": "https://script.google.com/macros/s/AKfycbxekjrCD4qqV0NX1QT6BdWEAdGty44OhRlghBFM09u4Y1sr-i0p_1B3tvB1EdNEfGeO9w/exec",
   "deliveryMethods": [
     "직접 수령",
     "택배 발송"
@@ -18,10 +18,23 @@
   "pickupNote": "직접 수령 장소·시간은 입금 확인 후 오픈채팅으로 안내드립니다.",
   "promo": {
     "code": "MACAL10",
+    "type": "rate",
     "rate": 10,
+    "amount": 0,
     "target": "all",
     "enabled": true,
     "label": "톡방 멤버 할인"
+  },
+  "morphCategories": [
+    "논릴리",
+    "텐저린",
+    "아잔틱",
+    "릴리",
+    "세이블"
+  ],
+  "shipping": {
+    "suppliesBaseFee": 3000,
+    "suppliesFreeThreshold": 50000
   },
   "promoCodes": [
     {
@@ -50,16 +63,5 @@
       "rate": 10
     }
   ],
-  "morphCategories": [
-    "논릴리",
-    "텐저린",
-    "아잔틱",
-    "릴리",
-    "세이블"
-  ],
-  "shipping": {
-    "suppliesBaseFee": 3000,
-    "suppliesFreeThreshold": 50000
-  },
-  "updatedAt": "2026-12-19T07:00:00.000Z"
+  "updatedAt": "2026-12-19T08:17:56.708Z"
 }
