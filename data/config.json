@@ -1,0 +1,63 @@
+{
+  "brandNameKo": "마칼리도니아",
+  "brandNameEn": "MACALIDONIA",
+  "tagline": "건강한 혈통, 투명한 기록",
+  "orderNotice": "주문자명과 입금자명을 꼭 동일하게 입력해 주세요.",
+  "openChatUrl": "https://open.kakao.com/o/pZ5LiPVi",
+  "directChatUrl": "https://open.kakao.com/me/makalidonia",
+  "orderWebhookUrl": "https://script.google.com/macros/s/AKfycbxekjrCD4qqV0NX1QT6BdWEAdGty44OhRlghBFM09u4Y1sr-i0p_1B3tvB1EdNEfGeO9w/exec",
+  "deliveryMethods": [
+    "직수령",
+    "파충류 전문배송",
+    "승용차 퀵"
+  ],
+  "pickupNote": "직수령 장소·시간은 입금 확인 후 오픈채팅으로 안내드립니다.",
+  "promo": {
+    "codeHash": "a5db0b6971467bee326b388a25055413b1ba1a48642d220b93943ff56b5ca27a",
+    "type": "rate",
+    "rate": 10,
+    "amount": 0,
+    "target": "all",
+    "enabled": true,
+    "label": "톡방 멤버 할인"
+  },
+  "morphCategories": [
+    "논릴리",
+    "텐저린",
+    "아잔틱",
+    "릴리",
+    "세이블"
+  ],
+  "shipping": {
+    "suppliesBaseFee": 3000,
+    "suppliesFreeThreshold": 50000
+  },
+  "promoCodes": [
+    {
+      "id": "promo_a5db0b69",
+      "codeHash": "a5db0b6971467bee326b388a25055413b1ba1a48642d220b93943ff56b5ca27a",
+      "type": "rate",
+      "rate": 10,
+      "amount": 0,
+      "target": "all",
+      "enabled": true,
+      "label": "톡방 멤버 할인",
+      "createdAt": "2026-12-17T10:53:27.000Z"
+    }
+  ],
+  "memberTiers": [
+    {
+      "name": "일반회원",
+      "rate": 0
+    },
+    {
+      "name": "톡방회원",
+      "rate": 5
+    },
+    {
+      "name": "VIP",
+      "rate": 10
+    }
+  ],
+  "updatedAt": "2026-12-28T06:05:27.000Z"
+}
